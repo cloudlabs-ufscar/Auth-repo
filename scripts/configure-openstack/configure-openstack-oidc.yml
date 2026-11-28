@@ -1,0 +1,268 @@
+---
+- name: Configure OpenStack Keystone OIDC Federation via OpenBao and Keycloak
+  hosts: "{{ target_hosts }}"
+  become: true
+  # Sem fatos: a checagem do token roda antes de qualquer conexão com o alvo.
+  gather_facts: false
+  vars:
+    openbao_url: "http://vault.maas:8200"
+    keycloak_realm_url: "https://cumulus.dc.ufscar.br:8443/realms/cloudlabs"
+    metadata_dir: "/etc/kolla/keystone-httpd/federation/oidc/metadata"
+    openrc_path: "/etc/kolla/admin-openrc.sh"
+    os_openstack: "{{ lookup('env', 'HOME') }}/kolla-venv/bin/openstack"
+    # Entrada obrigatoria: -e openbao_token=<token> (extra vars vencem) ou
+    # OPENBAO_TOKEN no ambiente. Sem nenhum dos dois, o play falha no assert.
+    openbao_token: "{{ lookup('env', 'OPENBAO_TOKEN') }}"
+
+  pre_tasks:
+    # O token NÃO vem mais de arquivo em disco. O `files/openbao-token` antigo foi
+    # revogado (junto com o AppRole idp-deploy) em 2026-11-06. Passe um token curto:
+    #   bao token create -policy=iam-reader -ttl=1h -field=token   (no nó líder)
+    #   OPENBAO_TOKEN=<token> ansible-playbook ...   ou   -e openbao_token=<token>
+    - name: Fail if OpenBao token is missing
+      ansible.builtin.assert:
+        that:
+          - openbao_token | length > 0
+        fail_msg: >-
+          Token do OpenBao ausente. Gere um token curto no no lider do cofre
+          (bao token create -policy=iam-reader -ttl=1h -field=token) e passe por
+          OPENBAO_TOKEN=... ou -e openbao_token=... . Nao ha mais fallback para
+          arquivo em disco (files/openbao-token foi revogado em 2026-11-06).
+      run_once: true
+
+    - name: Validate the OpenBao token before touching anything
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/auth/token/lookup-self"
+        method: GET
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: [200, 403]
+        return_content: true
+      register: _openbao_self
+      no_log: true
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Fail when the OpenBao token is expired or revoked
+      ansible.builtin.fail:
+        msg: >-
+          Token do OpenBao invalido/expirado (HTTP {{ _openbao_self.status }}).
+          Gere outro no no lider: bao token create -policy=iam-reader -ttl=1h -field=token
+      when: _openbao_self.status | int != 200
+      run_once: true
+
+    - name: Fetch OpenStack OIDC credentials from OpenBao KV-v2
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/secret/data/iam/openstack"
+        method: GET
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: 200
+        return_content: true
+      register: openbao_os_response
+      no_log: true
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch Keycloak OIDC Well-Known Discovery Configuration
+      ansible.builtin.uri:
+        url: "{{ keycloak_realm_url }}/.well-known/openid-configuration"
+        method: GET
+        validate_certs: true
+        status_code: 200
+        return_content: true
+      register: keycloak_oidc_discovery
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Set OIDC fact values
+      ansible.builtin.set_fact:
+        openstack_client_id: "{{ openbao_os_response.json.data.data.client_id }}"
+        openstack_client_secret: "{{ openbao_os_response.json.data.data.client_secret }}"
+        keycloak_provider_json: "{{ keycloak_oidc_discovery.content }}"
+
+  tasks:
+    # 1. Garantir diretório de metadados do Apache mod_auth_openidc no nó c4
+    - name: Ensure Keystone mod_auth_openidc metadata directory exists
+      ansible.builtin.file:
+        path: "{{ metadata_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0770"
+
+    # 2. Renderizar arquivos de metadados para mod_auth_openidc no c4
+    - name: Deploy mod_auth_openidc .client files
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}"
+        content: "{{ {'client_id': openstack_client_id, 'client_secret': openstack_client_secret} | to_json }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop:
+        - "cumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.client"
+        - "cumulus.dc.ufscar.br:8443%2Frealms%2Fcloudlabs.client"
+        - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.client"
+      notify: Reload Keystone Apache
+
+    - name: Deploy mod_auth_openidc .conf files
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}"
+        content: "{}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop:
+        - "cumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.conf"
+        - "cumulus.dc.ufscar.br:8443%2Frealms%2Fcloudlabs.conf"
+        - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.conf"
+      notify: Reload Keystone Apache
+
+    - name: Deploy mod_auth_openidc .provider files
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}"
+        content: "{{ keycloak_provider_json }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop:
+        - "cumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.provider"
+        - "cumulus.dc.ufscar.br:8443%2Frealms%2Fcloudlabs.provider"
+        - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.provider"
+      notify: Reload Keystone Apache
+
+    # 3. Configurar regras declarativas de Federação no Keystone via OpenStack CLI
+    # As regras vivem em files/keycloak-mapping.json; nada de JSON inline no YAML.
+    - name: Deploy Keystone mapping-rules definition
+      ansible.builtin.copy:
+        src: files/keycloak-mapping.json
+        dest: /tmp/keystone-keycloak-mapping.json
+        mode: "0644"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure cloudlabs-managers group exists in Keystone
+      ansible.builtin.shell: |
+        source {{ openrc_path }}
+        if ! {{ os_openstack }} group show cloudlabs-managers -f value -c id >/dev/null 2>&1; then
+          {{ os_openstack }} group create cloudlabs-managers --domain default
+        fi
+      args:
+        executable: /bin/bash
+      register: _grp_res
+      changed_when: "'Created a new group' in _grp_res.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Grant cloud admin (system all) to the cloudlabs-managers group
+      ansible.builtin.shell: |
+        source {{ openrc_path }}
+        if {{ os_openstack }} role assignment list \
+             --group cloudlabs-managers --system all --names -f value \
+             | grep -qx admin; then
+          echo unchanged
+        else
+          {{ os_openstack }} role add --group cloudlabs-managers --system all admin
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: _grp_role_res
+      changed_when: _grp_role_res.stdout | trim == 'changed'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # Role em `system all` nao entra em token project-scoped, e usuario federado
+    # nao consegue token system-scoped (HTTP 500). O admin que vale na pratica
+    # para os managers e o do projeto `admin`.
+    - name: Grant admin on the admin project to the cloudlabs-managers group
+      ansible.builtin.shell: |
+        source {{ openrc_path }}
+        if {{ os_openstack }} role assignment list \
+             --group cloudlabs-managers --project admin --names -f value -c Role \
+             | grep -qx admin; then
+          echo unchanged
+        else
+          {{ os_openstack }} role add --group cloudlabs-managers --project admin admin
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: _grp_proj_res
+      changed_when: _grp_proj_res.stdout | trim == 'changed'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure Keycloak Identity Provider exists in Keystone
+      ansible.builtin.shell: |
+        source {{ openrc_path }} && {{ os_openstack }} identity provider show keycloak -f value -c id || \
+        {{ os_openstack }} identity provider create keycloak --remote-id "{{ keycloak_realm_url }}"
+      args:
+        executable: /bin/bash
+      register: _idp_res
+      changed_when: "'Created a new identity provider' in _idp_res.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure Keycloak Mapping matches files/keycloak-mapping.json
+      ansible.builtin.shell: |
+        set -euo pipefail
+        source {{ openrc_path }}
+        desired=$(python3 -c 'import json; print(json.dumps(json.load(open("/tmp/keystone-keycloak-mapping.json")), sort_keys=True))')
+        if ! {{ os_openstack }} mapping show keycloak_mapping -f json >/dev/null 2>&1; then
+          {{ os_openstack }} mapping create keycloak_mapping --rules /tmp/keystone-keycloak-mapping.json
+          echo changed
+          exit 0
+        fi
+        current_json=$({{ os_openstack }} mapping show keycloak_mapping -f json)
+        schema=$(printf '%s' "$current_json" \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)["schema_version"])')
+        current=$(printf '%s' "$current_json" \
+          | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["rules"], sort_keys=True))')
+        if [ "$current" != "$desired" ]; then
+          # --schema-version e obrigatorio aqui: `mapping set` sem ele manda
+          # schema_version=null e o backend aplica
+          # attribute_mapping_default_schema_version (1.0), REBAIXANDO um
+          # mapping que esteja em 3.0. Passamos a versao atual para preservar
+          # a escolha feita fora do playbook (ver doc §6.6).
+          {{ os_openstack }} mapping set keycloak_mapping \
+            --rules /tmp/keystone-keycloak-mapping.json \
+            --schema-version "$schema"
+          echo changed
+        else
+          echo unchanged
+        fi
+      args:
+        executable: /bin/bash
+      register: _map_res
+      changed_when: _map_res.stdout | trim == 'changed'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure Keycloak Federation Protocol openid exists in Keystone
+      ansible.builtin.shell: |
+        source {{ openrc_path }} && {{ os_openstack }} federation protocol show openid --identity-provider keycloak -f value -c id || \
+        {{ os_openstack }} federation protocol create openid --identity-provider keycloak --mapping keycloak_mapping
+      args:
+        executable: /bin/bash
+      register: _proto_res
+      changed_when: "'Created a new federation protocol' in _proto_res.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+  handlers:
+    - name: Reload Keystone Apache
+      ansible.builtin.command: docker restart keystone_httpd

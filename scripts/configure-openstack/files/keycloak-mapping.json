@@ -1,0 +1,52 @@
+[
+  {
+    "local": [
+      {
+        "user": {
+          "name": "{0}"
+        },
+        "projects": [
+          {
+            "name": "personal-{0}",
+            "roles": [
+              {
+                "name": "member"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "remote": [
+      {
+        "type": "OIDC-preferred_username"
+      }
+    ]
+  },
+  {
+    "local": [
+      {
+        "user": {
+          "name": "{0}"
+        },
+        "group": {
+          "name": "cloudlabs-managers",
+          "domain": {
+            "id": "default"
+          }
+        }
+      }
+    ],
+    "remote": [
+      {
+        "type": "OIDC-preferred_username"
+      },
+      {
+        "type": "OIDC-cloudlabs_role",
+        "any_one_of": [
+          "manager"
+        ]
+      }
+    ]
+  }
+]

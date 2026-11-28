@@ -1,6 +1,7 @@
 {
   "realm": "cloudlabs",
   "enabled": true,
+  "bruteForceProtected": true,
   "eventsListeners": [
     "jboss-logging"
   ],
@@ -128,6 +129,16 @@
       "name": "admin-project-user",
       "path": "/admin-project-user",
       "attributes": {},
+      "subGroups": []
+    },
+    {
+      "name": "cloudlabs-managers",
+      "path": "/cloudlabs-managers",
+      "attributes": {
+        "openstack_role": [
+          "manager"
+        ]
+      },
       "subGroups": []
     }
   ],
@@ -349,5 +360,104 @@
       ]
     }
   ],
-  "clients": []
+  "clients": [
+    {
+      "clientId": "openstack-auth",
+      "name": "OpenStack Authentication",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${env.OPENSTACK_CLIENT_SECRET:}",
+      "attributes": {},
+      "redirectUris": [
+        "http://192.168.200.254/auth/websso/",
+        "http://eno3.c4.os:5000/redirect_uri",
+        "http://192.168.200.254:5000/redirect_uri",
+        "http://eno3.c4.os/auth/websso/",
+        "http://eno3.c4.os:5000/v3/auth/OS-FEDERATION/websso/openid/redirect"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "groups",
+            "multivalued": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "cloudlabs_role",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "openstack_role",
+            "claim.name": "cloudlabs_role",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "openstack-cli",
+      "name": "OpenStack CLI (device flow)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true"
+      },
+      "redirectUris": [],
+      "webOrigins": [],
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "groups",
+            "multivalued": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "cloudlabs_role",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "openstack_role",
+            "claim.name": "cloudlabs_role",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
 }
