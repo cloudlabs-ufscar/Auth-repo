@@ -2,7 +2,6 @@
   "realm": "cloudlabs",
   "enabled": true,
   "eventsListeners": [
-    "openfga-events-publisher",
     "jboss-logging"
   ],
   "adminEventsEnabled": true,
