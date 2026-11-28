@@ -350,46 +350,7 @@
       ]
     }
   ],
-  "clients": [
-    {
-      "clientId": "incus-cirrus",
-      "name": "Client Incus Cirrus",
-      "enabled": true,
-      "protocol": "openid-connect",
-      "publicClient": true,
-      "bearerOnly": false,
-      "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": true,
-      "redirectUris": [
-        "https://cirrus.dc.ufscar.br:8443/*"
-      ],
-      "webOrigins": [
-        "https://cirrus.dc.ufscar.br:8443"
-      ],
-      "attributes": {
-        "oauth2.device.authorization.grant.enabled": "true"
-      }
-    },
-    {
-      "clientId": "incus-stratus",
-      "name": "Client Incus Stratus",
-      "enabled": true,
-      "protocol": "openid-connect",
-      "publicClient": true,
-      "bearerOnly": false,
-      "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": true,
-      "redirectUris": [
-        "https://stratus.dc.ufscar.br:8443/*"
-      ],
-      "webOrigins": [
-        "https://stratus.dc.ufscar.br:8443"
-      ],
-      "attributes": {
-        "oauth2.device.authorization.grant.enabled": "true"
-      }
-    }
-  ],
+  "clients": [],
   "users": [
     {
       "username": "luizot",
