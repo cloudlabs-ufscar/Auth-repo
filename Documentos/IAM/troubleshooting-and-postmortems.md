@@ -2,6 +2,8 @@
 
 Este documento registra as investigações técnicas aprofundadas, os diagnósticos e as soluções definitivas para os quatro principais problemas enfrentados durante a auditoria e automação da infraestrutura.
 
+> **Nota (2026-11-28):** Incus e OpenFGA foram removidos da stack. Os Postmortems 1 e 4 envolvem esses componentes e ficam aqui só como registro histórico.
+
 ---
 
 ## Postmortem 1: O Loop de Reinício do Container `migrate` e Timeout no Deploy

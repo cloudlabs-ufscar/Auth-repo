@@ -11,10 +11,9 @@ Este conjunto de documentos consolida todo o processo de auditoria, sincronizaç
 A documentação está dividida em 5 módulos estruturados:
 
 1. [**Arquitetura Geral do Sistema**](architecture-overview.md)
-   * Visão sistêmica dos componentes (`Keycloak`, `OpenFGA`, `OpenBao`, `HAProxy`, `PostgreSQL`, `Incus`, `Nimbus`).
-   * Fluxos de autenticação OIDC (Web UI e CLI via Device Code Grant).
-   * Modelo de controle de acesso baseado em relacionamentos (ReBAC).
-   * Segmentação computacional: **Cirrus** (Incus) e **Stratus** (OpenStack).
+   * Visão sistêmica dos componentes (`Keycloak`, `OpenBao`, `HAProxy`, `PostgreSQL`, `Nimbus`).
+   * Fluxos de autenticação OIDC (senha local e GitHub).
+   * Cluster computacional: **Stratus** (OpenStack).
 
 2. [**Pipeline CI/CD e Automação Ansible**](cicd-and-deployment.md)
    * Workflow do GitHub Actions (`.github/workflows/deploy.yml`).
@@ -26,15 +25,14 @@ A documentação está dividida em 5 módulos estruturados:
    * *Postmortem 1*: Loop de reinício no container `migrate` e timeout no Docker Compose.
    * *Postmortem 2*: Erro de chave pública SSH (`root@200.18.99.87: Permission denied`).
    * *Postmortem 3*: Restrição de nomes de secrets no GitHub Actions (`GITHUB_*`).
-   * *Postmortem 4*: Identificação de usuários no Incus (`oidc.claim`: `email` vs. `preferred_username` vs. `sub`).
+   * *Postmortem 4* (histórico): Identificação de usuários no Incus (`oidc.claim`: `email` vs. `preferred_username` vs. `sub`).
 
 4. [**Gestão Centralizada de Segredos & PKI com OpenBao**](openbao-secrets-management.md)
    * Cluster de Alta Disponibilidade (HA) de 3 nós com Raft Storage (`vault.maas`, `vault2.maas`, `vault3.maas`).
    * Padrão de implantação *air-gapped* via Ansible e pacote nativo `.deb`.
    * Inicialização Shamir e serviço de auto-unseal no systemd em todos os membros.
    * Root of Trust: Engine PKI habilitada e emissão da `CloudLabs Internal Root CA` (validade 2026-2041).
-   * Política de Menor Privilégio (`iam-reader`) para leitura de credenciais do OpenFGA.
-   * Integração dinâmica com o cluster Incus (Cirrus), eliminando credenciais em texto plano.
+   * Política de Menor Privilégio (`iam-reader`) para leitura dos segredos do IAM.
 
 5. [**Federação GitHub, Onboarding e Autenticação Híbrida**](github-federation-and-onboarding.md)
    * Onboarding com gatekeeper: validação de elegibilidade na organização `cloudlabs-ufscar`.
@@ -54,8 +52,7 @@ A documentação está dividida em 5 módulos estruturados:
 
 8. [**Bootstrap Ansible (Day 0) e Expansão de Servidores / Racks (Day 2)**](ansible-bootstrap-and-scaleout.md)
    * Sequência completa de provisionamento do zero: OpenBao HA -> Tinyproxy -> Stack IAM.
-   * Procedimento técnico padronizado para scale-out (novos racks, nós Incus, nós OpenStack e nós OpenBao).
-   * Integração dinâmica com o load balancer HAProxy e concessão de tuplas de acesso no OpenFGA.
+   * Procedimento técnico padronizado para scale-out (novos servidores e nós OpenBao).
 
 ---
 

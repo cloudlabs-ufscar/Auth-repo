@@ -8,15 +8,13 @@ Este documento consolida o ciclo de vida completo de automação gerenciado via 
 
 ## 1. Visão Geral dos Playbooks e Roles
 
-A automação está organizada em dois módulos principais sob o diretório [`scripts/`](../../scripts/):
+A automação fica sob o diretório [`scripts/`](../../scripts/):
 
 * **[`scripts/ansible-iam/`](../../scripts/ansible-iam/):**
   * `tasks/deploy-openbao.yml`: Implantação do cluster OpenBao HA (Raft storage, unseal Shamir, Root CA interna).
   * `tasks/deploy-tinyproxy.yml`: Implantação do proxy de saída com whitelist para o OpenBao no nó IAM.
-  * `tasks/first-deploy.yml` (e role `deploy`): Provisionamento completo da stack Docker (Keycloak, OpenFGA, Postgres, HAProxy).
+  * `tasks/first-deploy.yml` (e role `deploy`): Provisionamento completo da stack Docker (Keycloak, Postgres, HAProxy).
   * `tasks/configure-openbao-proxy-oidc.yml`: Configuração do motor JWT/OIDC no OpenBao.
-* **[`scripts/ansible-lb/`](../../scripts/ansible-lb/):**
-  * Gerenciamento e balanceamento dos clusters computacionais (Incus/Cirrus e OpenStack/Stratus) via HAProxy externo.
 
 ---
 
@@ -47,8 +45,8 @@ flowchart TD
         D1["install-packages.yml: Instala Docker, Compose, Certbot e trust da Root CA"]
         D2["fetch-secrets.yml: Consulta OpenBao :8200 e obtém senhas do Postgres, Keycloak e GitHub"]
         D3["configure-tls.yml: Certbot emite certificado Let's Encrypt para cumulus.dc.ufscar.br"]
-        D4["copy-archives.yml: Renderiza docker-compose.yml.j2 e copia schemas (Keycloak + OpenFGA)"]
-        D5["deploy-iam.yml: Executa migração do OpenFGA e sobe containers (Keycloak, OpenFGA, HAProxy)"]
+        D4["copy-archives.yml: Renderiza docker-compose.yml.j2 e copia o schema do Keycloak"]
+        D5["deploy-iam.yml: Sobe containers (Postgres, Keycloak, HAProxy)"]
         D1 --> D2 --> D3 --> D4 --> D5
     end
 
@@ -82,35 +80,14 @@ ansible-playbook -i inventory/inventory tasks/first-deploy.yml
 1. **`install-packages.yml`:** Instala pacotes base e copia a `cloudlabs-ca.crt` para `/usr/local/share/ca-certificates/`, executando `update-ca-certificates`.
 2. **`fetch-secrets.yml`:** Lê em tempo de execução via REST API (`http://vault.maas:8200/v1/secret/data/iam/*`) todas as senhas necessárias.
 3. **`configure-tls.yml`:** Executa o Certbot standalone para obter o certificado SSL/TLS de `cumulus.dc.ufscar.br` e compila o arquivo `/etc/ssl/private/haproxy/haproxy.pem` com `chmod 0644`.
-4. **`copy-archives.yml`:** Transfere os schemas ([`schema-keycloak.json`](../../scripts/ansible-iam/roles/deploy/files/schema-keycloak.json), [`schema-openfga-1.json`](../../scripts/ansible-iam/roles/deploy/files/schema-openfga-1.json)) e os plugins SPI (`keycloak-github-org-validator.jar` e `keycloak-openfga-event-publisher.jar`).
-5. **`deploy-iam.yml`:** Inicia os containers. O serviço `migrate` inicializa as tabelas do OpenFGA e o Keycloak importa automaticamente o realm `cloudlabs` com os 18 grupos planos e o fluxo híbrido GitHub.
+4. **`copy-archives.yml`:** Transfere o schema do realm ([`schema-keycloak.json`](../../scripts/ansible-iam/roles/deploy/files/schema-keycloak.json)) e o plugin SPI `keycloak-github-org-validator.jar`.
+5. **`deploy-iam.yml`:** Inicia os containers. O Keycloak importa automaticamente o realm `cloudlabs` com os 18 grupos planos e o fluxo híbrido GitHub.
 
 ---
 
-## 3. Fluxo 2: Expansão de Servidores e Novos Racks (Day 2 / Scale-Out)
+## 3. Fluxo 2: Novos Servidores (Day 2 / Scale-Out)
 
-Quando um rack novo ou novo nó de computação (como nós bare-metal do Incus/Cirrus ou computação do OpenStack/Stratus) chega ao laboratório, o fluxo de integração ocorre em 5 etapas padronizadas:
-
-```mermaid
-flowchart LR
-    A["1. Inventário Ansible<br/>(Adiciona IP/hostname no inventory)"] --> B["2. Trust Store da CA<br/>(Instala cloudlabs-ca.crt no novo nó)"]
-    B --> C["3. OIDC & ReBAC<br/>(Busca segredos no OpenBao e configura Incus)"]
-    C --> D["4. HAProxy Load Balancer<br/>(scripts/ansible-lb adiciona nó ao pool)"]
-    D --> E["5. Tuplas no OpenFGA<br/>(Registra server:novo-rack na autorização)"]
-```
-
-### 1. Adicionar o Host no Inventário
-No arquivo [`scripts/ansible-iam/inventory/inventory`](../../scripts/ansible-iam/inventory/inventory) (ou inventário do cluster):
-```ini
-[cirrus]
-inc1-cirrus.maas
-inc2-cirrus.maas
-inc3-cirrus.maas
-inc4-cirrus.maas   # <-- Novo nó no rack recém-instalado
-```
-
-### 2. Instalar a Root CA do CloudLabs no Novo Servidor
-Para que o novo servidor confie na comunicação TLS local (sem rejeitar certificados internos):
+Os nós de computação (OpenStack/Stratus) são provisionados fora deste repositório. Do lado do IAM, um servidor novo só precisa confiar na Root CA interna para falar TLS com os serviços locais:
 ```yaml
 - name: Distribute CloudLabs Internal Root CA
   ansible.builtin.copy:
@@ -120,50 +97,7 @@ Para que o novo servidor confie na comunicação TLS local (sem rejeitar certifi
   notify: update-ca-certificates
 ```
 
-### 3. Configurar Autenticação OIDC e Autorização ReBAC (`configure-incus.yml`)
-O Ansible consulta o OpenBao dinamicamente e injeta as diretivas no daemon do Incus:
-```yaml
-- name: Configure Incus OIDC and OpenFGA via OpenBao
-  block:
-    - name: Fetch OpenFGA credentials from OpenBao
-      ansible.builtin.uri:
-        url: "http://vault.maas:8200/v1/secret/data/iam/openfga"
-        headers:
-          X-Vault-Token: "{{ openbao_token }}"
-      register: openfga_secrets
-
-    - name: Apply OIDC and OpenFGA configuration to Incus
-      ansible.builtin.command: "{{ item }}"
-      loop:
-        - incus config set oidc.issuer https://cumulus.dc.ufscar.br:8443/realms/cloudlabs
-        - incus config set oidc.client.id incus-cirrus
-        - incus config set authorization.openfga.api.token {{ openfga_secrets.json.data.data.api_token }}
-        - incus config set authorization.openfga.store.id {{ openfga_secrets.json.data.data.store_id }}
-```
-
-### 4. Atualizar o Balanceador de Carga ([`ansible-lb`](../../scripts/ansible-lb/))
-No template do balanceador ([`scripts/ansible-lb/roles/deploy/templates/haproxy.cfg.j2`](../../scripts/ansible-lb/roles/deploy/templates/haproxy.cfg.j2)), adicione o IP do novo servidor à lista:
-```yaml
-incus_clusters:
-  - name: cirrus
-    port: 8443
-    ips:
-      - 192.168.69.10  # inc1
-      - 192.168.69.11  # inc2
-      - 192.168.69.12  # inc3
-      - 192.168.69.13  # inc4 (novo servidor)
-```
-Ao executar a role `ansible-lb`, o HAProxy efetua um reload suave (`docker kill -s HUP haproxy`), distribuindo imediatamente conexões para a nova máquina sem downtime.
-
-### 5. Cadastrar as Tuplas de Acesso no OpenFGA
-Caso o novo rack/servidor seja segregado por projeto, adicione a relação correspondente no OpenFGA:
-```json
-{
-  "user": "group:admin-project-admin#member",
-  "relation": "admin",
-  "object": "server:inc4-cirrus"
-}
-```
+> **Histórico:** o scale-out do cluster Incus (Cirrus), com `configure-incus.yml`, o LB `scripts/ansible-lb/` e tuplas no OpenFGA, foi removido em 2026-11. O procedimento antigo está no commit `17a36fa`.
 
 ---
 
@@ -197,5 +131,4 @@ Se a expansão envolver adicionar uma nova máquina ao próprio cluster de alta 
 | **Setup inicial do Tinyproxy** | `ansible-playbook -i inventory/inventory tasks/deploy-tinyproxy.yml` |
 | **Setup inicial da Stack IAM** | `ansible-playbook -i inventory/inventory tasks/first-deploy.yml` |
 | **Deploy contínuo rotineiro (CI/CD)** | Automático via GitHub Actions (`.github/workflows/deploy.yml`) |
-| **Atualização do balanceador de carga** | `ansible-playbook -i inventory/inventory playbooks/deploy-lb.yml` |
 | **Verificar saúde do cluster OpenBao** | `bao operator raft list-peers` |

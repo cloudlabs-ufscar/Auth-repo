@@ -7,11 +7,11 @@ Este documento descreve a arquitetura de **Onboarding e Federação de Identidad
 ## 1. Motivação e Decisões de Design (ADR)
 
 ### Contexto
-O laboratório **CloudLabs UFSCar** necessita de um processo simples para que novos membros (pesquisadores, alunos e operadores) acessem as plataformas do laboratório (Incus, OpenStack Stratus, portais web).
+O laboratório **CloudLabs UFSCar** necessita de um processo simples para que novos membros (pesquisadores, alunos e operadores) acessem as plataformas do laboratório (OpenStack Stratus, portais web).
 
 ### Princípios Arquiteturais Adotados
 1. **Resiliência e Independência Local (On-Premises Sovereignty):**
-   * A infraestrutura local (servidores bare-metal, clusters Incus e OpenStack) **não pode depender de serviços externos na nuvem (GitHub)** para autenticações rotineiras.
+   * A infraestrutura local (servidores bare-metal e OpenStack) **não pode depender de serviços externos na nuvem (GitHub)** para autenticações rotineiras.
    * Se o link externo de internet do Datacenter oscilar ou o GitHub sofrer indisponibilidade, os operadores com senha local continuam acessando o ambiente normalmente.
 2. **Gatekeeper no Primeiro Acesso (Onboarding Seguro):**
    * O GitHub é utilizado estritamente como **autoridade de validação de elegibilidade** no momento do primeiro acesso.
@@ -95,13 +95,13 @@ Quando um integrante deixa a equipe do CloudLabs UFSCar:
    * Todas as sessões ativas são invalidadas no Keycloak.
    * O usuário não consegue mais logar por senha local.
    * Se tentar logar pelo GitHub, a validação no Keycloak rejeitará o acesso.
-   * O OpenFGA deixará de emitir permissões, pois o usuário não recebe mais tokens JWT válidos.
+   * Os serviços federados (ex.: OpenStack) deixam de aceitar o usuário, pois ele não recebe mais tokens JWT válidos.
 
 ---
 
 ## 3. Especificação do Plugin SPI: `keycloak-github-org-validator`
 
-Para manter a modularidade e alinhamento com a arquitetura existente (como o [`keycloak-openfga-event-publisher`](https://github.com/cloudlabs-ufscar/keycloak-openfga-event-publisher)), o validador deve residir em um repositório próprio sob a organização:
+Para manter a modularidade e alinhamento com a arquitetura existente (como o antigo [`keycloak-openfga-event-publisher`](https://github.com/cloudlabs-ufscar/keycloak-openfga-event-publisher), hoje fora de uso), o validador deve residir em um repositório próprio sob a organização:
 
 * **Repositório:** [`cloudlabs-ufscar/keycloak-github-org-validator`](https://github.com/cloudlabs-ufscar/keycloak-github-org-validator)
 * **Artefato de saída:** `keycloak-github-org-validator.jar`
@@ -160,7 +160,6 @@ public void authenticate(AuthenticationFlowContext context) {
 ```text
 scripts/ansible-iam/roles/deploy/
 ├── files/
-│   ├── keycloak-openfga-event-publisher.jar  # Plugin OpenFGA
 │   ├── keycloak-github-org-validator.jar    # Novo Plugin Validador GitHub
 │   ├── schema-keycloak.json                 # Definição do Realm
 │   └── haproxy.cfg
