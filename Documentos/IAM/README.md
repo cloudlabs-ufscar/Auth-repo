@@ -54,6 +54,14 @@ A documentação está dividida em 5 módulos estruturados:
    * Sequência completa de provisionamento do zero: OpenBao HA -> Tinyproxy -> Stack IAM.
    * Procedimento técnico padronizado para scale-out (novos servidores e nós OpenBao).
 
+9. [**Federação OpenStack Keystone + Keycloak (OIDC) & Horizon WebSSO**](openstack-keystone-oidc-federation.md)
+   * Arquitetura OIDC entre Apache `mod_auth_openidc`, Keystone uWSGI e Keycloak 26.
+   * Separação de papéis entre repositórios (`deploy-openstack-metal` sem segredos vs. `Auth-repo`).
+   * Gestão centralizada de segredos no OpenBao HA (`secret/data/iam/openstack`) e CI/CD sem novas secrets.
+   * RBAC no Keystone: todo usuário ganha `personal-<user>` com `member`; só `/cloudlabs-managers` vira cloud admin. CLI via client público `openstack-cli` (device flow).
+   * Playbook Ansible idempotente (`scripts/configure-openstack/configure-openstack-oidc.yml`) e procedimento de rotação de segredos.
+   * [**Versão Interativa (.html)**](fluxo-openstack-oidc.html): Diagramas sequenciais e fluxo de segredos com dark theme e visualização direta.
+
 ---
 
 ## 🏗️ Visão Geral da Arquitetura
