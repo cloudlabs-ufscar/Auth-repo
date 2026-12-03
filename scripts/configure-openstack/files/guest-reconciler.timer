@@ -1,0 +1,10 @@
+[Unit]
+Description=Roda o guest-reconciler a cada 20 s
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

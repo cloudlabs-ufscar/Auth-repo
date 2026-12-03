@@ -42,6 +42,22 @@ Infraestrutura e identidade ficam em repositórios separados:
      no `mapping set` (sem `--schema-version` o backend reseta para `1.0`). Migrar para o modo
      autoritativo (`3.0`) é um passo separado e consciente — ver
      [`Documentos/IAM/openstack-keystone-oidc-federation.md` §6.6](../../Documentos/IAM/openstack-keystone-oidc-federation.md).
+6. **Convidados de evento** (desenho em
+   [`Documentos/IAM/convidados-e-acesso-publico.md`](../../Documentos/IAM/convidados-e-acesso-publico.md)):
+   - Lê `secret/iam/openstack-convidados` e a discovery do realm `convidados`, e gera os
+     `.client/.conf/.provider` desse issuer (mesmas 3 variantes de nome).
+   - Garante o domínio `convidados`, o IdP `keycloak-convidados` (nesse domínio), o mapping
+     `convidados_mapping` de [`files/convidados-mapping.json`](files/convidados-mapping.json)
+     (sempre **schema 1.0**: o login só acrescenta `reader`, e o `member` dado pelo
+     reconciler não some) e o protocolo `openid`.
+   - Garante a `evento-net` (`10.77.0.0/22`), a `evento-sub`, o `evento-router` (gateway em
+     `ext`) e `rbac_policies=1000` no projeto admin.
+   - Instala no alvo o [`guest-reconciler.py`](files/guest-reconciler.py) com o timer de 20 s,
+     o [`guest-cleanup.py`](files/guest-cleanup.py) e a [`guest-quota.json`](files/guest-quota.json).
+     A flag de admissão nasce `fechado` e o playbook nunca a muda: abrir e fechar é com o
+     `guest-event.yml`.
+   - **Não** cobre o que é config do kolla (bloco `<LocationMatch>` do IdP novo, `OIDCRedirectURI`
+     relativo, `trusted_dashboard`, Horizon, `novncproxy_base_url`): ver §9 do doc.
 
 ---
 
@@ -88,12 +104,9 @@ ansible-playbook \
 
 ## 🔄 Idempotência Garantida
 
-Na segunda execução em diante, todas as 15 tarefas retornam status `ok` sem realizar alterações redundantes:
-
-```text
-PLAY RECAP *************************************************************************************************
-c4                         : ok=15   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
-```
+Na segunda execução em diante, as tarefas retornam `ok` sem alterações redundantes
+(`changed=0`). As tarefas de shell do Keystone e da `evento-net` só marcam `changed`
+quando criam ou corrigem algo.
 
 ---
 
@@ -102,6 +115,26 @@ c4                         : ok=15   changed=0    unreachable=0    failed=0    s
 Cloud admin é **só** quem está em `/cloudlabs-managers` no Keycloak (grupo Keystone `cloudlabs-managers` → `admin` no projeto `admin`; escopar em `OS_PROJECT_NAME=admin` para tarefas administrativas). Não há grant direto por usuário: o antigo `ensure-openstack-admin-access.yml` (que dava `admin` em system all e em todos os projetos para o `zematheus`) foi removido em 2026-11-28.
 
 O `trusted_dashboard` do Horizon é configuração do Kolla e fica no `deploy-openstack-metal` (override do `keystone.conf`), não aqui.
+
+## 🎟️ Eventos com convidados (`guest-event.yml`)
+
+Abre, fecha e encerra o acesso público dos convidados. Roda da **nimbus**, que tem
+`ansible-playbook` e SSH `ubuntu@` para o `idp.maas` e o `c4`:
+
+```bash
+OPENBAO_TOKEN=<token iam-reader> ansible-playbook -i inventory-evento.ini guest-event.yml -e evento=aberto
+#                                                                           -e evento=fechado
+#                                                                           -e evento=encerrar   # apaga tudo dos convidados
+```
+
+- **`aberto` / `fechado`**: flag do HAProxy público e reload, `enabled` do realm `convidados`
+  e flag de admissão do reconciler.
+- **`encerrar`**: fecha, apaga os usuários do realm e roda
+  `guest-cleanup.py --confirmar` no c4.
+- **Ver antes de apagar**: `guest-cleanup.py` sem `--confirmar` só lista o que
+  seria apagado.
+
+Runbook completo: [`Documentos/IAM/convidados-e-acesso-publico.md` §4](../../Documentos/IAM/convidados-e-acesso-publico.md#4-runbook).
 
 ## 🔐 Rotação de Segredos
 

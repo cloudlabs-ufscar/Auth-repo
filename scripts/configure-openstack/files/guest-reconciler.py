@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Admite os convidados de evento no OpenStack.
+
+O primeiro login pelo IdP `keycloak-convidados` cria, via mapping
+(files/convidados-mapping.json, schema 1.0), o usuario federado <email> e o
+projeto <email> no dominio `convidados`, com a role `reader`. Com `reader`
+nao da pra criar nada, entao a quota padrao do projeto nao chega a valer.
+
+Este script roda pelo guest-reconciler.timer. Para cada projeto do dominio
+ainda sem a tag `admitido`, e so com a admissao aberta, ele:
+
+  1. aplica a quota de convidado (guest-quota.json: nova, cinder, neutron, octavia);
+  2. compartilha a rede `evento-net` com o projeto (RBAC access_as_shared);
+  3. da `member` ao dono (o usuario do dominio com o mesmo nome do projeto);
+  4. poe a tag `admitido`.
+
+A ordem importa. O `member` so vem depois da quota, entao nunca existe janela
+com a quota padrao (10 VMs, 1000 GB, 50 floating IPs). Se algo falha no meio,
+a tag nao e posta e o proximo ciclo tenta de novo: todos os passos sao
+idempotentes.
+
+Credenciais: as variaveis OS_* do ambiente (admin-openrc).
+Admissao: o arquivo GUEST_ADMISSION_FLAG contem "aberto" (qualquer outra
+coisa, ou arquivo ausente, = fechado). Quem mexe nele e o guest-event.yml.
+"""
+
+import json
+import logging
+import os
+import sys
+
+import openstack
+
+DOMAIN = os.environ.get("GUEST_DOMAIN", "convidados")
+NETWORK = os.environ.get("GUEST_NETWORK", "evento-net")
+FLAG = os.environ.get("GUEST_ADMISSION_FLAG", "/var/lib/guest-reconciler/evento")
+QUOTA_FILE = os.environ.get("GUEST_QUOTA_FILE", "/etc/guest-reconciler/guest-quota.json")
+TAG = "admitido"
+MEMBER_ROLE = "member"
+
+log = logging.getLogger("guest-reconciler")
+
+
+def admission_open():
+    try:
+        with open(FLAG) as f:
+            return f.read().strip() == "aberto"
+    except FileNotFoundError:
+        return False
+
+
+def apply_quota(conn, project_id, quota):
+    conn.set_compute_quotas(project_id, **quota["compute"])
+    conn.set_volume_quotas(project_id, **quota["volume"])
+    conn.network.update_quota(project_id, **quota["network"])
+    if quota.get("load_balancer") and conn.has_service("load-balancer"):
+        conn.load_balancer.update_quota(project_id, **quota["load_balancer"])
+
+
+def share_network(conn, net, project_id):
+    for rbac in conn.network.rbac_policies(object_id=net.id):
+        if rbac.action == "access_as_shared" and rbac.target_project_id == project_id:
+            return
+    conn.network.create_rbac_policy(
+        object_type="network",
+        object_id=net.id,
+        action="access_as_shared",
+        target_project_id=project_id,
+    )
+
+
+def admit(conn, project, domain, net, member, quota):
+    owner = conn.identity.find_user(project.name, domain_id=domain.id)
+    if owner is None:
+        log.warning("%s: sem usuario dono no dominio %s, pulando", project.name, DOMAIN)
+        return False
+    apply_quota(conn, project.id, quota)
+    share_network(conn, net, project.id)
+    conn.identity.assign_project_role_to_user(project, owner, member)
+    project.add_tag(conn.identity, TAG)
+    log.info("%s: admitido (quota, %s, member)", project.name, NETWORK)
+    return True
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    conn = openstack.connect()
+    domain = conn.identity.find_domain(DOMAIN, ignore_missing=False)
+    pending = [p for p in conn.identity.projects(domain_id=domain.id) if TAG not in (p.tags or [])]
+    if not pending:
+        return 0
+    if not admission_open():
+        log.info("admissao fechada: %d projeto(s) esperando", len(pending))
+        return 0
+
+    with open(QUOTA_FILE) as f:
+        quota = json.load(f)
+    net = conn.network.find_network(NETWORK, ignore_missing=False)
+    member = conn.identity.find_role(MEMBER_ROLE, ignore_missing=False)
+
+    failed = 0
+    for project in pending:
+        try:
+            admit(conn, project, domain, net, member, quota)
+        except Exception:
+            failed += 1
+            log.exception("%s: falhou, tento de novo no proximo ciclo", project.name)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

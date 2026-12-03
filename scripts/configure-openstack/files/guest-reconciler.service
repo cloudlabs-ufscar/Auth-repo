@@ -1,0 +1,12 @@
+[Unit]
+Description=Admite convidados de evento no OpenStack (quota, evento-net, member)
+Documentation=file:///usr/local/sbin/guest-reconciler.py
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Environment=GUEST_ADMISSION_FLAG=/var/lib/guest-reconciler/evento
+Environment=GUEST_QUOTA_FILE=/etc/guest-reconciler/guest-quota.json
+ExecStart=/bin/bash -c 'source /home/ubuntu/admin-openrc.sh && exec /usr/bin/python3 /usr/local/sbin/guest-reconciler.py'
+TimeoutStartSec=300
