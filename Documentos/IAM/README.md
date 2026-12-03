@@ -62,6 +62,12 @@ A documentação está dividida em 5 módulos estruturados:
    * Playbook Ansible idempotente (`scripts/configure-openstack/configure-openstack-oidc.yml`) e procedimento de rotação de segredos.
    * [**Versão Interativa (.html)**](fluxo-openstack-oidc.html): Diagramas sequenciais e fluxo de segredos com dark theme e visualização direta.
 
+10. [**Convidados de Evento e Acesso Público ao OpenStack (liga/desliga)**](convidados-e-acesso-publico.md)
+   * Horizon + console pela internet na 443 do `idp.maas` (`cumulus` em teste, `cloudlabs` depois), sem VPN, só quando o evento está aberto.
+   * Login de convidado com conta `@estudante.ufscar.br` (realm `convidados`), projeto próprio no domínio `convidados` e quota pequena (1 VM, 20 GB, sem IP público).
+   * `guest-reconciler` (quota → rede `evento-net` → `member`) e `guest-event.yml` para abrir, fechar e encerrar evento.
+   * Lista das mudanças feitas à mão no kolla, **a portar** para o `deploy-openstack-metal`.
+
 ---
 
 ## 🏗️ Visão Geral da Arquitetura

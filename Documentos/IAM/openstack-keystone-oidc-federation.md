@@ -66,6 +66,16 @@ Este documento descreve a arquitetura, configuração, automação Ansible e val
 * **Computes (`c5.os`, `c6.os`)**: Rodam as VMs de produção e não executam containers de Keystone ou Horizon.
 * **Host `idp.maas`** (`192.168.69.6`, público `200.18.99.87`): roda o Keycloak atrás do HAProxy (TLS em `:8443`, certificado Let's Encrypt de `cumulus.dc.ufscar.br`).
 * **VM `os-deploy-helper` (Nimbus)**: Hospeda o repositório `deploy-openstack-metal` e executa os comandos do `kolla-ansible`.
+* **Caminho público (desde 2026-11-28)**: o `idp.maas` também publica Horizon, WebSSO do
+  Keystone e console na **443** (`https://cumulus.dc.ufscar.br/` em teste,
+  `https://cloudlabs.dc.ufscar.br/` depois), só com o evento aberto. Para isso o
+  `keystone_httpd` usa `OIDCRedirectURI /redirect_uri` **relativo** e
+  `OIDCXForwardedHeaders X-Forwarded-Host X-Forwarded-Proto`. Pela VPN o `redirect_uri`
+  continua `http://eno3.c4.os:5000/redirect_uri`; pelo caminho público vira
+  `https://cumulus.dc.ufscar.br/redirect_uri`, e os dois estão nos `redirectUris` do
+  `openstack-auth`. Login por senha local ("Keystone Credentials") é bloqueado no caminho
+  público. Detalhes, segundo IdP (`keycloak-convidados`) e mudanças do kolla a portar:
+  [convidados-e-acesso-publico.md](convidados-e-acesso-publico.md).
 
 ---
 
@@ -489,6 +499,12 @@ Caso seja necessário rotacionar o segredo do OpenStack:
 ---
 
 ## 10. Acesso Remoto via Túnel SOCKS5 (Sem VPN)
+
+> Com o evento aberto, a equipe também entra pelo caminho público
+> (`https://cumulus.dc.ufscar.br/`, opção "Keycloak SSO"). Testado até a tela de login do
+> realm `cloudlabs`, com `redirect_uri` aceito. Ver
+> [convidados-e-acesso-publico.md](convidados-e-acesso-publico.md). Fora de evento, use a
+> VPN ou o túnel abaixo.
 
 Para operadores fora da rede local:
 
