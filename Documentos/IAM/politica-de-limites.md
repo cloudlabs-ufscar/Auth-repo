@@ -81,7 +81,7 @@ pelo domínio do e-mail.
 | Destinos de saída | regras no router/SG da `evento-net` | não usado (saída livre) |
 | Regras de SG do aluno | policy do Neutron (`create_security_group_rule`) | não usado: o aluno pode abrir a própria VM. Pendência ([§12 do desenho](convidados-e-acesso-publico.md#12-pendências-da-rede-dos-convidados)) |
 | Acesso à VM sem IP público | VPN com login OIDC | pendência ([§12 do desenho](convidados-e-acesso-publico.md#12-pendências-da-rede-dos-convidados)) |
-| Redes compartilhadas de outros projetos | RBAC do Neutron | a conferir na matriz de testes (`kubernetes-network`, `magnum-nodes`) |
+| Redes compartilhadas de outros projetos | RBAC do Neutron | uma aparece pro aluno ([plano de testes](plano-de-testes-convidados.md)); correção com o dono da rede (RBAC por projeto em vez de `*`) |
 | Magnum | `openstack coe quotas` | a conferir; sem rede/router/FIP próprios, criar cluster não deveria fechar |
 | Imagens por contagem/tamanho | unified limits (`image_count_total`…) | não usado (o Glance daqui não liga `use_keystone_limits`); a policy já bloqueia |
 | Duração da sessão | `ssoSession*` no realm `convidados` | 2 h sem uso / 10 h no máximo |

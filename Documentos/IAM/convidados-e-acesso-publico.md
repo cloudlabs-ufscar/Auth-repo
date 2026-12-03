@@ -7,7 +7,7 @@
 >
 > A config do kolla que era feita à mão foi portada para o `deploy-openstack-metal` e aplicada
 > em 03/12 ([§9](#9-config-do-kolla-no-deploy-openstack-metal)).
-> Ver também: [política de limites](politica-de-limites.md) · [reiniciar serviços](reiniciar-servicos.md).
+> Ver também: [política de limites](politica-de-limites.md) · [plano de testes](plano-de-testes-convidados.md) · [reiniciar serviços](reiniciar-servicos.md).
 
 ## 1. O que é
 
