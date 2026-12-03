@@ -3,8 +3,13 @@
 
 Sem --confirmar, so lista o que seria apagado. Com --confirmar, para cada
 projeto do dominio `convidados`: VMs, volumes, imagens, portas, security
-groups, RBAC da evento-net, quotas e o proprio projeto. Depois apaga os
-usuarios federados (shadow users) do dominio e as keypairs deles.
+groups, RBAC da evento-net, quotas, tipo de volume padrao e o proprio
+projeto. Depois apaga os usuarios federados (shadow users) do dominio e as
+keypairs deles.
+
+Com --projeto <e-mail> (pode repetir), so aquele aluno: projeto e usuario com
+esse nome. Se ele entrar de novo, o mapping recria tudo do zero (e o
+guest-reconciler admite de novo, se a admissao estiver aberta).
 
 Ficam: o dominio, a rede evento-net, a subnet e o router (servem pro proximo
 evento). Os usuarios do realm `convidados` no Keycloak sao apagados pelo
@@ -67,6 +72,8 @@ def purge(conn, project, inv):
     conn.delete_compute_quotas(project.id)
     conn.delete_volume_quotas(project.id)
     conn.network.delete_quota(project.id)
+    # tipo de volume padrao do projeto (posto pelo guest-reconciler)
+    conn.block_storage.delete(f"/default-types/{project.id}", microversion="3.62")
     if conn.has_service("load-balancer"):
         conn.load_balancer.delete_quota(project.id)
     conn.identity.delete_project(project)
@@ -75,6 +82,8 @@ def purge(conn, project, inv):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--confirmar", action="store_true", help="apaga de verdade (sem isso so lista)")
+    ap.add_argument("--projeto", action="append", metavar="EMAIL",
+                    help="so este aluno (projeto e usuario com esse nome); pode repetir")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -83,6 +92,12 @@ def main():
     net = conn.network.find_network(NETWORK)
     projects = [p for p in conn.identity.projects(domain_id=domain.id) if p.domain_id == domain.id]
     users = [u for u in conn.identity.users(domain_id=domain.id) if u.domain_id == domain.id]
+    if args.projeto:
+        missing = set(args.projeto) - {p.name for p in projects} - {u.name for u in users}
+        if missing:
+            log.warning("nao achei no dominio: %s", ", ".join(sorted(missing)))
+        projects = [p for p in projects if p.name in args.projeto]
+        users = [u for u in users if u.name in args.projeto]
     log.info("dominio %s: %d projeto(s), %d usuario(s)%s", DOMAIN, len(projects), len(users),
              "" if args.confirmar else " (so listando; use --confirmar)")
 
