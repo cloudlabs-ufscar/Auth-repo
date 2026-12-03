@@ -5,11 +5,13 @@ Sem --confirmar, so lista o que seria apagado. Com --confirmar, para cada
 projeto do dominio `convidados`: VMs, volumes, imagens, portas, security
 groups, RBAC da evento-net, quotas, tipo de volume padrao e o proprio
 projeto. Depois apaga os usuarios federados (shadow users) do dominio e as
-keypairs deles.
+keypairs deles, os grupos das turmas e a lista de membros das turmas
+(GUEST_TEAMS_FILE, que tem e-mail de aluno).
 
-Com --projeto <e-mail> (pode repetir), so aquele aluno: projeto e usuario com
-esse nome. Se ele entrar de novo, o mapping recria tudo do zero (e o
-guest-reconciler admite de novo, se a admissao estiver aberta).
+Com --projeto <nome> (pode repetir), so aquele aluno ou turma: projeto,
+usuario e grupo com esse nome (e a turma sai da lista). Se o aluno entrar de
+novo, o mapping recria tudo do zero e o guest-reconciler admite de novo, se a
+admissao estiver aberta (e o poe de volta nas turmas da lista).
 
 Ficam: o dominio, a rede evento-net, a subnet e o router (servem pro proximo
 evento). Os usuarios do realm `convidados` no Keycloak sao apagados pelo
@@ -23,13 +25,16 @@ Credenciais: as variaveis OS_* do ambiente (admin-openrc).
 """
 
 import argparse
+import json
 import logging
+import os
 import sys
 
 import openstack
 
 DOMAIN = "convidados"
 NETWORK = "evento-net"
+TEAMS_FILE = os.environ.get("GUEST_TEAMS_FILE", "/var/lib/guest-reconciler/turmas.json")
 
 log = logging.getLogger("guest-cleanup")
 
@@ -79,11 +84,31 @@ def purge(conn, project, inv):
     conn.identity.delete_project(project)
 
 
+def forget_teams(names):
+    """Tira turmas da lista de membros; sem nomes, apaga o arquivo inteiro."""
+    try:
+        if names is None:
+            os.remove(TEAMS_FILE)
+            return
+        with open(TEAMS_FILE) as f:
+            teams = json.load(f)
+    except FileNotFoundError:
+        return
+    left = {k: v for k, v in teams.items() if k not in names}
+    if left == teams:
+        return
+    tmp = f"{TEAMS_FILE}.tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(left, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, TEAMS_FILE)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--confirmar", action="store_true", help="apaga de verdade (sem isso so lista)")
-    ap.add_argument("--projeto", action="append", metavar="EMAIL",
-                    help="so este aluno (projeto e usuario com esse nome); pode repetir")
+    ap.add_argument("--projeto", action="append", metavar="NOME",
+                    help="so este aluno ou turma (projeto, usuario e grupo com esse nome); pode repetir")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -92,13 +117,17 @@ def main():
     net = conn.network.find_network(NETWORK)
     projects = [p for p in conn.identity.projects(domain_id=domain.id) if p.domain_id == domain.id]
     users = [u for u in conn.identity.users(domain_id=domain.id) if u.domain_id == domain.id]
+    groups = [g for g in conn.identity.groups(domain_id=domain.id) if g.domain_id == domain.id]
     if args.projeto:
-        missing = set(args.projeto) - {p.name for p in projects} - {u.name for u in users}
+        missing = (set(args.projeto) - {p.name for p in projects} - {u.name for u in users}
+                   - {g.name for g in groups})
         if missing:
             log.warning("nao achei no dominio: %s", ", ".join(sorted(missing)))
         projects = [p for p in projects if p.name in args.projeto]
         users = [u for u in users if u.name in args.projeto]
-    log.info("dominio %s: %d projeto(s), %d usuario(s)%s", DOMAIN, len(projects), len(users),
+        groups = [g for g in groups if g.name in args.projeto]
+    log.info("dominio %s: %d projeto(s), %d usuario(s), %d grupo(s) de turma%s", DOMAIN,
+             len(projects), len(users), len(groups),
              "" if args.confirmar else " (so listando; use --confirmar)")
 
     failed = 0
@@ -123,10 +152,20 @@ def main():
         except Exception:
             failed += 1
             log.exception("usuario %s: falhou", user.name)
+    for group in groups:
+        if not args.confirmar:
+            continue
+        try:
+            conn.identity.delete_group(group)
+        except Exception:
+            failed += 1
+            log.exception("grupo %s: falhou", group.name)
     if args.confirmar:
-        log.info("restam %d projeto(s) e %d usuario(s) no dominio",
+        forget_teams(set(args.projeto) if args.projeto else None)
+        log.info("restam %d projeto(s), %d usuario(s) e %d grupo(s) no dominio",
                  len(list(conn.identity.projects(domain_id=domain.id))),
-                 len(list(conn.identity.users(domain_id=domain.id))))
+                 len(list(conn.identity.users(domain_id=domain.id))),
+                 len(list(conn.identity.groups(domain_id=domain.id))))
     return 1 if failed else 0
 
 

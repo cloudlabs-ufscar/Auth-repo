@@ -13,8 +13,12 @@ ainda sem a tag `admitido`, e so com a admissao aberta, ele:
      tipo de volume e tipo padrao do projeto, neutron, octavia);
   2. compartilha a rede `evento-net` com o projeto (RBAC access_as_shared);
   3. fecha o security group `default` do projeto (ver close_default_sg);
-  4. da `member` ao dono (o usuario do dominio com o mesmo nome do projeto);
-  5. poe a tag `admitido`.
+  4. poe o dono nos grupos das turmas em que o e-mail dele esta (GUEST_TEAMS_FILE,
+     escrito pelo guest-team.py);
+  5. da `member` ao dono (o usuario do dominio com o mesmo nome do projeto);
+  6. poe a tag `admitido`.
+
+Projetos de turma (guest-team.py) ja nascem com a tag `admitido`: nao tem dono.
 
 Com --isolar-admitidos, roda so o passo 3 nos projetos ja admitidos (uma vez,
 pra quem entrou antes dessa regra existir) e sai.
@@ -40,6 +44,8 @@ DOMAIN = os.environ.get("GUEST_DOMAIN", "convidados")
 NETWORK = os.environ.get("GUEST_NETWORK", "evento-net")
 FLAG = os.environ.get("GUEST_ADMISSION_FLAG", "/var/lib/guest-reconciler/evento")
 QUOTA_FILE = os.environ.get("GUEST_QUOTA_FILE", "/etc/guest-reconciler/guest-quota.json")
+# {"turma-<nome>": ["email", ...]}: fica so no c4 (tem e-mail de aluno).
+TEAMS_FILE = os.environ.get("GUEST_TEAMS_FILE", "/var/lib/guest-reconciler/turmas.json")
 TAG = "admitido"
 MEMBER_ROLE = "member"
 
@@ -122,7 +128,31 @@ def close_default_sg(conn, project_id):
     return removed
 
 
-def admit(conn, project, domain, net, member, quota):
+def load_teams():
+    try:
+        with open(TEAMS_FILE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def join_teams(conn, domain, user, teams):
+    """Poe o usuario nos grupos das turmas que listam o e-mail dele."""
+    joined = []
+    for name, emails in teams.items():
+        if user.name.lower() not in emails:
+            continue
+        group = conn.identity.find_group(name, domain_id=domain.id)
+        if group is None:
+            log.warning("%s: turma %s na lista, mas sem grupo no Keystone", user.name, name)
+            continue
+        if not conn.identity.check_user_in_group(user, group):
+            conn.identity.add_user_to_group(user, group)
+        joined.append(name)
+    return joined
+
+
+def admit(conn, project, domain, net, member, quota, teams):
     owner = conn.identity.find_user(project.name, domain_id=domain.id)
     if owner is None:
         log.warning("%s: sem usuario dono no dominio %s, pulando", project.name, DOMAIN)
@@ -130,9 +160,11 @@ def admit(conn, project, domain, net, member, quota):
     apply_quota(conn, project.id, quota)
     share_network(conn, net, project.id)
     close_default_sg(conn, project.id)
+    joined = join_teams(conn, domain, owner, teams)
     conn.identity.assign_project_role_to_user(project, owner, member)
     project.add_tag(conn.identity, TAG)
-    log.info("%s: admitido (quota, %s, sg fechado, member)", project.name, NETWORK)
+    log.info("%s: admitido (quota, %s, sg fechado, member%s)", project.name, NETWORK,
+             f", turmas: {', '.join(joined)}" if joined else "")
     return True
 
 
@@ -167,11 +199,12 @@ def main():
         quota = json.load(f)
     net = conn.network.find_network(NETWORK, ignore_missing=False)
     member = conn.identity.find_role(MEMBER_ROLE, ignore_missing=False)
+    teams = load_teams()
 
     failed = 0
     for project in pending:
         try:
-            admit(conn, project, domain, net, member, quota)
+            admit(conn, project, domain, net, member, quota, teams)
         except Exception:
             failed += 1
             log.exception("%s: falhou, tento de novo no proximo ciclo", project.name)

@@ -53,7 +53,8 @@ Infraestrutura e identidade ficam em repositórios separados:
    - Garante a `evento-net` (`10.77.0.0/22`), a `evento-sub`, o `evento-router` (gateway em
      `ext`) e `rbac_policies=1000` no projeto admin.
    - Instala no alvo o [`guest-reconciler.py`](files/guest-reconciler.py) com o timer de 20 s,
-     o [`guest-cleanup.py`](files/guest-cleanup.py) e a [`guest-quota.json`](files/guest-quota.json).
+     o [`guest-cleanup.py`](files/guest-cleanup.py), o [`guest-team.py`](files/guest-team.py) e a
+     [`guest-quota.json`](files/guest-quota.json).
      A flag de admissão nasce `fechado` e o playbook nunca a muda: abrir e fechar é com o
      `guest-event.yml`.
    - **Não** cobre o que é config do kolla (bloco `<LocationMatch>` do IdP novo, `OIDCRedirectURI`
@@ -133,6 +134,9 @@ OPENBAO_TOKEN=<token iam-reader> ansible-playbook -i inventory-evento.ini guest-
   `guest-cleanup.py --confirmar` no c4.
 - **Ver antes de apagar**: `guest-cleanup.py` sem `--confirmar` só lista o que
   seria apagado.
+- **Turmas** (projeto compartilhado por um grupo de convidados):
+  `ansible-playbook -i inventory-evento.ini guest-team.yml -e @turma.json`, com o
+  `turma.json` fora do repo (tem e-mail de aluno). Ver §4.1 do doc.
 
 Runbook completo: [`Documentos/IAM/convidados-e-acesso-publico.md` §4](../../Documentos/IAM/convidados-e-acesso-publico.md#4-runbook).
 

@@ -126,8 +126,9 @@ Assim o `origin` do WebSSO sai `https://<nome>/auth/websso/`, e esse endereço e
    2. compartilha a `evento-net` com o projeto (RBAC `access_as_shared`);
    3. fecha o SG `default` do projeto: tira toda regra de entrada sem origem restrita e
       deixa só entrada do próprio grupo e saída livre;
-   4. dá **`member`** ao dono;
-   5. põe a tag `admitido`.
+   4. põe o dono nos grupos das turmas que listam o e-mail dele ([§4.1](#41-turmas-projeto-compartilhado));
+   5. dá **`member`** ao dono;
+   6. põe a tag `admitido`.
 
    O `member` só vem depois da quota, então **nunca existe janela com a quota padrão** do
    projeto (10 VMs, 1000 GB, 50 floating IPs).
@@ -165,6 +166,7 @@ vira autoritativo e tiraria, a cada login, o `member` que o reconciler deu.
 | `guest-reconciler.py` + `.service`/`.timer`, `guest-quota.json`, flag `/var/lib/guest-reconciler/evento` | c4 | idem + [`files/`](../../scripts/configure-openstack/files/) |
 | `guest-cleanup.py` (encerrar evento ou tirar um aluno com `--projeto`) | c4 `/usr/local/sbin` | idem |
 | `guest-admit.py` + `.service` (gatilho do reconciler, `:8099`) e `/etc/guest-reconciler/guest-admit.env` | c4 | idem |
+| Turmas: `guest-team.py`, projetos e grupos `turma-<nome>`, lista de membros `/var/lib/guest-reconciler/turmas.json` (0600, tem e-mail de aluno) | c4 + Keystone | `guest-team.py` instalado pelo `configure-openstack-oidc.yml`; turma criada pelo [`guest-team.yml`](../../scripts/configure-openstack/guest-team.yml). A lista **não** vai pro repo |
 | Página de espera `evento-aguarde.html` | idp.maas `/opt/iam/haproxy-flags/` | [`files/evento-aguarde.html`](../../scripts/ansible-iam/roles/deploy/files/evento-aguarde.html), [`copy-archives.yml`](../../scripts/ansible-iam/roles/deploy/tasks/copy-archives.yml) |
 | Liga/desliga e encerramento | idp.maas + c4 | [`guest-event.yml`](../../scripts/configure-openstack/guest-event.yml) + [`inventory-evento.ini`](../../scripts/configure-openstack/inventory-evento.ini) |
 | Config do kolla (IdP e mapping do Keystone, httpd do Keystone, `trusted_dashboard`, Horizon, policy do Glance, `novncproxy_base_url`) | c4, c5, c6 | `deploy-openstack-metal` (privado), ver [§9](#9-config-do-kolla-no-deploy-openstack-metal) |
@@ -204,7 +206,7 @@ export OPENBAO_TOKEN=$(ssh -n ubuntu@vault.maas 'sudo sh -c "BAO_ADDR=http://127
 |---|---|---|
 | **Abrir** o evento | `ansible-playbook -i inventory-evento.ini guest-event.yml -e evento=aberto` | flag `aberto`, reload do HAProxy, realm ligado, admissão aberta |
 | **Fechar** (pausa, entre dias do evento) | `... -e evento=fechado` | Horizon/Keystone públicos: 403. Realm desligado, ninguém novo é admitido. **VMs e projetos ficam.** |
-| **Encerrar** | `... -e evento=encerrar` | fecha e **apaga tudo** dos convidados: VMs, volumes, imagens, portas, SGs, RBAC, quotas, projetos, usuários do domínio e do realm. Ficam `evento-net`, router, domínio e realm. |
+| **Encerrar** | `... -e evento=encerrar` | fecha e **apaga tudo** dos convidados: VMs, volumes, imagens, portas, SGs, RBAC, quotas, projetos (inclusive as turmas), grupos das turmas, a lista de membros, usuários do domínio e do realm. Ficam `evento-net`, router, domínio e realm. |
 
 Antes de encerrar, dá para ver o que vai ser apagado sem apagar nada (no c4):
 
@@ -225,6 +227,51 @@ Durante o evento:
   projeto novo.
 - **Realm:** depois de recriar o Keycloak (ou se alguém mexer no realm pelo console),
   rodar `ansible-playbook -i inventory-evento.ini guest-realm.yml`.
+
+### 4.1 Turmas (projeto compartilhado)
+
+Uma turma é um projeto a mais, `turma-<nome>`, onde um grupo de convidados trabalha junto.
+Cada aluno continua com o próprio projeto e troca de projeto pelo seletor do topo do
+Horizon.
+
+```bash
+# na nimbus; turma.json fica FORA do repo (tem e-mail de aluno)
+cat > /tmp/turma.json <<'J'
+{"turma": "redes-a", "vagas": 5,
+ "membros": ["fulano@estudante.ufscar.br", "ciclana@ufscar.br"], "remover": []}
+J
+ansible-playbook -i inventory-evento.ini guest-team.yml -e @/tmp/turma.json && rm /tmp/turma.json
+```
+
+O [`guest-team.py`](../../scripts/configure-openstack/files/guest-team.py) faz, na mesma
+ordem segura do reconciler (role por último):
+
+1. cria o projeto `turma-<nome>` com as tags `turma` e `admitido` (o reconciler não mexe nele);
+2. quota = a de convidado × `vagas`, só em VMs, vCPU, RAM, volumes, GB e portas (o que é 0
+   continua 0: sem floating IP, rede, router, snapshot, LB); compartilha a `evento-net` e
+   fecha o SG `default`;
+3. cria o grupo `turma-<nome>` no domínio `convidados` e põe nele quem já entrou alguma vez;
+4. dá `member` ao grupo no projeto;
+5. grava a lista no c4. Quem ainda não entrou vai pro grupo **na admissão**, pelo reconciler.
+
+Rodar de novo é seguro (idempotente). A lista só cresce: para tirar alguém, `"remover"`.
+Quem já está no Horizon só vê a turma depois de **sair e entrar** (as roles e a lista de
+projetos ficam no login). No login, o Horizon pode abrir direto na turma; o seletor troca.
+Apagar uma turma: no c4, `guest-cleanup.py --projeto turma-<nome>` (lista) e depois com
+`--confirmar` (VMs, volumes, projeto, grupo e a entrada da lista).
+
+**Por que grupo do Keystone e não grupo do Keycloak.** O plano era o padrão do realm
+`cloudlabs`: grupo no Keycloak → claim → regra no mapping → grupo Keystone. Não serve aqui:
+o usuário do aluno só existe no Keycloak depois do 1º login (o professor não consegue
+montar a turma antes da aula), e o `mod_auth_openidc` descarta claims em lista, então cada
+aluno caberia em uma turma só. Grupo persistente no Keystone mais a lista no c4 resolvem os
+dois, sem mexer no realm nem no mapping. O mapping continua em schema 1.0 (só acrescenta),
+então o login não tira o aluno do grupo.
+
+Testado em 03/12 com a `turma-teste` (2 vagas, conta de aluno do dono do IAM): a turma
+aparece no seletor depois de entrar pelo `/evento`, com *Disparar Instância* liberado e a
+quota de 2 VMs; o reconciler põe no grupo quem está na lista; `remover` tira; entrada
+inválida (domínio fora do mapping, nome com maiúscula, `vagas` > 30) é recusada.
 
 ## 5. Login Google (`@estudante.ufscar.br` e `@ufscar.br`)
 

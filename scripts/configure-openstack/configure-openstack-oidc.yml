@@ -445,7 +445,7 @@
         - { path: /etc/guest-reconciler, owner: root }
         - { path: /var/lib/guest-reconciler, owner: ubuntu }
 
-    - name: Install guest-reconciler, guest-cleanup and the guest quota
+    - name: Install guest-reconciler, guest-cleanup, guest-team and the guest quota
       ansible.builtin.copy:
         src: "files/{{ item.src }}"
         dest: "{{ item.dest }}"
@@ -456,6 +456,7 @@
         - { src: guest-reconciler.py, dest: /usr/local/sbin/guest-reconciler.py, mode: "0755" }
         - { src: guest-cleanup.py, dest: /usr/local/sbin/guest-cleanup.py, mode: "0755" }
         - { src: guest-admit.py, dest: /usr/local/sbin/guest-admit.py, mode: "0755" }
+        - { src: guest-team.py, dest: /usr/local/sbin/guest-team.py, mode: "0755" }
         - { src: guest-quota.json, dest: /etc/guest-reconciler/guest-quota.json, mode: "0644" }
 
     # force: false -> rodar o playbook nunca abre (nem fecha) um evento.

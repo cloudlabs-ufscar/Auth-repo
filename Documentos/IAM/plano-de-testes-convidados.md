@@ -13,6 +13,7 @@
 | Console noVNC pelo endereço público | ok |
 | Senha por `#cloud-config` | ok |
 | `sudo apt update` (saída pela internet via SNAT) | ok |
+| Projeto da turma (`turma-teste`, pelo grupo do Keystone) | ok: aparece no seletor depois de entrar pelo `/evento`, *Disparar Instância* liberado, quota de 2 VMs ([desenho §4.1](convidados-e-acesso-publico.md#41-turmas-projeto-compartilhado)) |
 
 ## Não pode
 

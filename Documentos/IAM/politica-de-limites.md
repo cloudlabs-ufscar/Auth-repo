@@ -15,6 +15,7 @@
 | Rede do evento | `evento-net` compartilhada (RBAC por projeto), saída pra internet por SNAT | `guest-reconciler.py` (`share_network`) | `guest-reconciler` |
 | Isolamento entre alunos | SG `default` só aceita entrada do próprio grupo; sem IP público e sem VPN (acesso pelo console) | `guest-reconciler.py` (`close_default_sg`) | `guest-reconciler` |
 | Load balancer | 0 | `guest-quota.json` → `load_balancer` | `guest-reconciler` |
+| Turma (projeto compartilhado) | quota de convidado × `vagas` (padrão 2, máx. 30) em VMs, vCPU, RAM, volumes, GB e portas; o resto igual (0 FIP, rede, router, LB); `evento-net` e SG fechado como no projeto do aluno | [`guest-team.py`](../../scripts/configure-openstack/files/guest-team.py) (`SCALED`, `MAX_VAGAS`) | [`guest-team.yml`](../../scripts/configure-openstack/guest-team.yml) |
 | Imagens | não sobe imagem nem gera imagem (snapshot de VM, volume → imagem, import por URL); usa o catálogo público | `deploy-openstack-metal`: `etc/kolla/config/glance/policy.yaml` (`add_image`) e `etc/kolla/config/horizon/glance_policy.yaml` | Glance (policy) e Horizon (esconde os botões) |
 | Boot por volume | desligado por padrão no *Launch Instance* | `deploy-openstack-metal`: `_9999-custom-settings.py` (`LAUNCH_INSTANCE_DEFAULTS`) | Horizon |
 | Sessão | Keycloak: 2 h sem uso, 10 h no máximo | [`schema-convidados.json`](../../scripts/ansible-iam/roles/deploy/files/schema-convidados.json) (`ssoSession*`) | Keycloak |
@@ -31,12 +32,15 @@
    1. aplica `guest-quota.json` (inclusive o tipo de volume padrão do projeto);
    2. compartilha a `evento-net` com o projeto;
    3. fecha o SG `default` do projeto (entrada só do próprio grupo);
-   4. dá `member` ao dono;
-   5. põe a tag `admitido`.
+   4. põe o dono nas turmas que listam o e-mail dele;
+   5. dá `member` ao dono;
+   6. põe a tag `admitido`.
 
    A ordem garante que o `member` só chega depois da quota. Se um passo falha, a tag não entra e o próximo ciclo
    refaz tudo (todos os passos são idempotentes).
 3. **Depois de admitido,** o reconciler não mexe mais no projeto (a exceção é `--isolar-admitidos`, que só fecha o SG `default`, rodado uma vez à mão). Mudar o JSON **não** muda quem já entrou (ver §3).
+4. **Turmas** já nascem com a tag `admitido` (o `guest-team.py` faz quota, rede e SG antes de dar `member` ao
+   grupo). Mudar `vagas`: rodar o `guest-team.yml` de novo com o valor novo.
 
 O que não é quota é policy: imagem (Glance), botões do Horizon, login (Keycloak). Essas valem pra todo o domínio
 `convidados` na hora em que forem aplicadas, inclusive pra quem já entrou.
