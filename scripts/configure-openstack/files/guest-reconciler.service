@@ -8,5 +8,6 @@ Type=oneshot
 User=ubuntu
 Environment=GUEST_ADMISSION_FLAG=/var/lib/guest-reconciler/evento
 Environment=GUEST_QUOTA_FILE=/etc/guest-reconciler/guest-quota.json
-ExecStart=/bin/bash -c 'source /home/ubuntu/admin-openrc.sh && exec /usr/bin/python3 /usr/local/sbin/guest-reconciler.py'
+# Mesmo lock do guest-admit (gatilho da pagina de espera): nunca rodam juntos.
+ExecStart=/bin/bash -c 'source /home/ubuntu/admin-openrc.sh && exec /usr/bin/flock /run/lock/guest-reconciler.lock /usr/bin/python3 /usr/local/sbin/guest-reconciler.py'
 TimeoutStartSec=300

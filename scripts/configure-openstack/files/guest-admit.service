@@ -1,0 +1,21 @@
+[Unit]
+Description=Gatilho HTTP do guest-reconciler (pagina de espera do /evento)
+Documentation=file:///usr/local/sbin/guest-admit.py
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+Environment=GUEST_ADMISSION_FLAG=/var/lib/guest-reconciler/evento
+Environment=GUEST_QUOTA_FILE=/etc/guest-reconciler/guest-quota.json
+# IP interno do c4 e quem pode chamar (o HAProxy do idp.maas).
+EnvironmentFile=/etc/guest-reconciler/guest-admit.env
+ExecStart=/bin/bash -c 'source /home/ubuntu/admin-openrc.sh && exec /usr/bin/python3 /usr/local/sbin/guest-admit.py'
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

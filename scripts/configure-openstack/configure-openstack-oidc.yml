@@ -20,6 +20,11 @@
       - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2F"
     metadata_dir: "/etc/kolla/keystone-httpd/federation/oidc/metadata"
     openrc_path: "/etc/kolla/admin-openrc.sh"
+    # guest-admit (gatilho da pagina de espera do /evento): IP interno do c4 e
+    # IPs que podem chamar (como o c4 enxerga o HAProxy do idp.maas, atras do NAT
+    # da nimbus). Chamar o gatilho so adianta o reconciler.
+    guest_admit_bind: "192.168.200.254"
+    guest_admit_allow: "192.168.200.1"
     os_openstack: "{{ lookup('env', 'HOME') }}/kolla-venv/bin/openstack"
     # Entrada obrigatoria: -e openbao_token=<token> (extra vars vencem) ou
     # OPENBAO_TOKEN no ambiente. Sem nenhum dos dois, o play falha no assert.
@@ -450,6 +455,7 @@
       loop:
         - { src: guest-reconciler.py, dest: /usr/local/sbin/guest-reconciler.py, mode: "0755" }
         - { src: guest-cleanup.py, dest: /usr/local/sbin/guest-cleanup.py, mode: "0755" }
+        - { src: guest-admit.py, dest: /usr/local/sbin/guest-admit.py, mode: "0755" }
         - { src: guest-quota.json, dest: /etc/guest-reconciler/guest-quota.json, mode: "0644" }
 
     # force: false -> rodar o playbook nunca abre (nem fecha) um evento.
@@ -472,13 +478,33 @@
       loop:
         - guest-reconciler.service
         - guest-reconciler.timer
+        - guest-admit.service
       register: _guest_units
+
+    - name: Configure guest-admit (bind e allowlist)
+      ansible.builtin.copy:
+        content: |
+          GUEST_ADMIT_BIND={{ guest_admit_bind }}
+          GUEST_ADMIT_PORT=8099
+          GUEST_ADMIT_ALLOW={{ guest_admit_allow }}
+        dest: /etc/guest-reconciler/guest-admit.env
+        owner: root
+        group: root
+        mode: "0644"
+      register: _guest_admit_env
 
     - name: Enable guest-reconciler timer
       ansible.builtin.systemd:
         name: guest-reconciler.timer
         enabled: true
         state: started
+        daemon_reload: "{{ _guest_units.changed }}"
+
+    - name: Enable guest-admit
+      ansible.builtin.systemd:
+        name: guest-admit.service
+        enabled: true
+        state: "{{ 'restarted' if (_guest_units.changed or _guest_admit_env.changed) else 'started' }}"
         daemon_reload: "{{ _guest_units.changed }}"
 
   handlers:

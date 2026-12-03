@@ -41,6 +41,16 @@
     force: false
     mode: "0644"
 
+# Pagina de espera do 1o acesso pelo /evento (servida pelo proprio HAProxy).
+# Fica no diretorio de flags porque ele ja e montado como diretorio: arquivo
+# novo aparece no container sem recriar (bind mount de arquivo unico nao).
+# O HAProxy le o arquivo ao carregar a config: depois de trocar, reload (HUP).
+- name: Copy event waiting page
+  ansible.builtin.copy:
+    src: evento-aguarde.html
+    dest: "{{ haproxy_flags_dir }}/evento-aguarde.html"
+    mode: "0644"
+
 - name: Copy jar archive for keycloak github org validator plugin
   ansible.builtin.copy:
     src: keycloak-github-org-validator.jar
