@@ -1,12 +1,13 @@
 # Convidados de evento e acesso público ao OpenStack (liga/desliga)
 
-> Estado em 2026-11-28: **no ar, em teste**, pelo nome provisório `https://cumulus.dc.ufscar.br/`
+> Estado em 2026-12-03: **no ar, em teste**, pelo nome provisório `https://cumulus.dc.ufscar.br/`
 > (porta 443). O nome definitivo do Horizon público será `https://cloudlabs.dc.ufscar.br/`
 > (pedido à SIn, ver [§8](#8-trocar-cumulus-por-cloudlabs)). O login (Keycloak) continua em
 > `https://cumulus.dc.ufscar.br:8443`.
 >
-> Várias peças foram feitas **à mão no kolla** e um `kolla-ansible reconfigure` as desfaz.
-> A lista completa está em [§9](#9-mudanças-feitas-à-mão-no-kolla-a-portar-para-o-deploy-openstack-metal).
+> A config do kolla que era feita à mão foi portada para o `deploy-openstack-metal` e aplicada
+> em 03/12 ([§9](#9-config-do-kolla-no-deploy-openstack-metal)).
+> Ver também: [política de limites](politica-de-limites.md) · [reiniciar serviços](reiniciar-servicos.md).
 
 ## 1. O que é
 
@@ -68,12 +69,18 @@ do host (4443 dentro do container) e usa o mesmo certificado do Keycloak.
 | `/v3/auth/OS-FEDERATION/websso/openid`, `/v3/auth/OS-FEDERATION/identity_providers/{keycloak,keycloak-convidados}/protocols/openid/websso` | Keystone `c4:5000` | só o WebSSO. O resto de `/v3` e `/v2.0` leva **403**, ou seja, a API do Keystone não fica pública. |
 | `/redirect_uri` | Keystone `c4:5000` | callback do `mod_auth_openidc` |
 | `/vnc_lite.html`, `/core/`, `/vendor/`, `/app/`, e websocket (`Upgrade: websocket` + `?token=`) | noVNC `c4:6080` | **passa mesmo com o evento fechado** (ver §6) |
-| `/evento` | redirect 302 | link curto do evento (QR code): leva direto ao login de convidado |
+| `/evento` | redirect 302 | link curto do evento (QR code): leva direto ao login de convidado e grava o cookie `evento_fase` (ver §2.3) |
+| `/evento/aguarde` | página estática do próprio HAProxy | página de espera do 1º acesso (`haproxy-flags/evento-aguarde.html`) |
+| `/evento/admitir` | `guest-admit` `c4:8099` | gatilho do reconciler: só `POST`, só com sessão do Horizon, 5/min por sessão e 120/min por IP |
 | resto | Horizon `c4:80` | o `Location: http://eno3.c4.os:5000/...` que o Horizon manda vira `https://<nome>/...` |
 
-Também no frontend público: **POST em `/auth/login/` com campo `password` leva 403**. O
+Também no frontend público: **o POST de login do Horizon só passa com a escolha de SSO**
+(corpo urlencoded pequeno, um único `auth_type` de SSO, sem `password`); o resto leva 403. O
 login por senha local do Keystone ("Keystone Credentials") só funciona pela VPN, o que
 evita brute force nas contas locais pela internet.
+
+No 8443 (Keycloak), o realm `convidados` não aceita de fora o POST do formulário de senha
+nem o account console.
 
 Por que um nome só, e não `stratus`, `stratus-console` e `stratus-id`: da internet só
 passam 80, 443, 8443 e 8444 até o idp.maas (5000, 6080 e 9443 são filtradas na borda).
@@ -104,17 +111,17 @@ Assim o `origin` do WebSSO sai `https://<nome>/auth/websso/`, e esse endereço e
 1. O convidado abre `https://<nome>/evento`, ou o Horizon público e escolhe
    **"Convidados UFSCar (@estudante.ufscar.br)"**.
 2. Keystone → `mod_auth_openidc` → Keycloak, realm `convidados`, client
-   `openstack-convidados` (implicit, `id_token`). Com o Google ligado
-   (`kc_idp_hint=google`), a tela do Keycloak é pulada e ele vai direto ao Google com
-   `hd=estudante.ufscar.br`.
+   `openstack-convidados` (implicit, `id_token`). O browser flow do realm
+   (`convidados-browser`) pula a tela do Keycloak: com sessão, volta direto; sem sessão, vai
+   direto ao Google com `hd=estudante.ufscar.br`. Não existe formulário de senha.
 3. O Keystone aplica o mapping `convidados_mapping`
    ([`scripts/configure-openstack/files/convidados-mapping.json`](../../scripts/configure-openstack/files/convidados-mapping.json),
    **schema 1.0**). Ele cria o usuário federado `<email>` e o projeto `<email>` no
    domínio `convidados`, com a role **`reader`**. O e-mail precisa casar com
    `.*@estudante\.ufscar\.br$`; senão o login é recusado. Essa trava vale mesmo que o
    Keycloak deixe passar.
-4. O **guest-reconciler** (systemd timer no c4, a cada 20 s) acha o projeto sem a tag
-   `admitido`. Se a admissão estiver aberta, ele faz, nesta ordem:
+4. O **guest-reconciler** (no c4; timer de 20 s, ou na hora pelo gatilho do passo 5) acha o
+   projeto sem a tag `admitido`. Se a admissão estiver aberta, ele faz, nesta ordem:
    1. aplica a quota de convidado;
    2. compartilha a `evento-net` com o projeto (RBAC `access_as_shared`);
    3. dá **`member`** ao dono;
@@ -122,9 +129,22 @@ Assim o `origin` do WebSSO sai `https://<nome>/auth/websso/`, e esse endereço e
 
    O `member` só vem depois da quota, então **nunca existe janela com a quota padrão** do
    projeto (10 VMs, 1000 GB, 50 floating IPs).
-5. Se o botão "Launch Instance" não aparecer, o convidado precisa **sair e entrar de
-   novo** (ou trocar de projeto no menu). O Horizon guarda as roles do primeiro login,
-   quando ainda era só `reader`.
+5. **Página de espera (1º acesso pelo `/evento`).** O Horizon guarda as roles do login, e no
+   primeiro login o aluno ainda só tem `reader`. Para ele não cair num Horizon sem *Launch
+   Instance*:
+   1. o `/evento` grava o cookie `evento_fase=1` (15 min);
+   2. no fim do login (302 do `POST /auth/websso/`), o HAProxy troca o destino por
+      `/evento/aguarde` e apaga o cookie;
+   3. a página faz `POST /evento/admitir`: o `guest-admit` (c4, `192.168.200.254:8099`, só
+      aceita o idp.maas) roda o reconciler uma vez e responde 204 (~2 s);
+   4. a página refaz o WebSSO. Keycloak e Google já têm sessão, então é silencioso, e o token
+      já vem com `member`. O cookie `evento_ok` (30 dias) faz os próximos acessos pularem a
+      espera.
+
+   Se o gatilho falhar, a página espera 25 s (o timer resolve) e segue igual. Pedidos
+   simultâneos dividem a mesma execução do reconciler, e o `flock` impede o timer e o
+   gatilho de rodarem juntos. Quem entra pela opção do Horizon, sem o `/evento`, não passa
+   pela espera: se o *Launch Instance* não aparecer, **sair e entrar de novo**.
 
 Por que schema **1.0** fixo: em 1.0 o login só *acrescenta* o `reader`. Em 3.0 o mapping
 vira autoritativo e tiraria, a cada login, o `member` que o reconciler deu.
@@ -133,7 +153,7 @@ vira autoritativo e tiraria, a cada login, o `member` que o reconciler deu.
 
 | Peça | Onde | Versionado em |
 |---|---|---|
-| Realm `convidados`: `bruteForceProtected`, sem cadastro, sessão máx. 10h, IdP Google com `hostedDomain`, first-broker-login só com `idp-create-user-if-unique` | Keycloak (idp.maas) | [`roles/deploy/files/schema-convidados.json`](../../scripts/ansible-iam/roles/deploy/files/schema-convidados.json). Só é importado num banco novo; em produção foi criado com kcadm. |
+| Realm `convidados`: `bruteForceProtected`, sem cadastro, sessão máx. 10h, IdP Google com `hostedDomain` e `syncMode=FORCE`, first-broker-login só com `idp-create-user-if-unique`, browser flow `convidados-browser` (só Google), e-mail/username só o admin edita | Keycloak (idp.maas) | [`roles/deploy/files/schema-convidados.json`](../../scripts/ansible-iam/roles/deploy/files/schema-convidados.json) (só num banco novo) + [`guest-realm.yml`](../../scripts/configure-openstack/guest-realm.yml) (realm existente, idempotente) |
 | Client `openstack-convidados` (secret no OpenBao `secret/iam/openstack-convidados`) | Keycloak | idem, `${env.OPENSTACK_CONVIDADOS_CLIENT_SECRET}` |
 | `redirectUris` públicos no `openstack-auth` (equipe pelo caminho público) | Keycloak, realm cloudlabs | [`schema-keycloak.json`](../../scripts/ansible-iam/roles/deploy/files/schema-keycloak.json) |
 | Frontend 443, flag `haproxy-flags/evento.map` | HAProxy (idp.maas `/opt/iam`) | [`files/haproxy.cfg`](../../scripts/ansible-iam/roles/deploy/files/haproxy.cfg), [`docker-compose.yml.j2`](../../scripts/ansible-iam/roles/deploy/templates/docker-compose.yml.j2), [`copy-archives.yml`](../../scripts/ansible-iam/roles/deploy/tasks/copy-archives.yml) |
@@ -141,9 +161,11 @@ vira autoritativo e tiraria, a cada login, o `member` que o reconciler deu.
 | Metadata `.client/.conf/.provider` do issuer `…/realms/convidados` | c4 `/etc/kolla/keystone-httpd/federation/oidc/metadata` | idem |
 | `evento-net` (`10.77.0.0/22`, DNS 8.8.8.8/1.1.1.1), `evento-sub`, `evento-router` (gateway em `ext`/`external-gw`, SNAT); quota `rbac_policies=1000` no projeto admin | Neutron | idem |
 | `guest-reconciler.py` + `.service`/`.timer`, `guest-quota.json`, flag `/var/lib/guest-reconciler/evento` | c4 | idem + [`files/`](../../scripts/configure-openstack/files/) |
-| `guest-cleanup.py` (encerrar evento) | c4 `/usr/local/sbin` | idem |
+| `guest-cleanup.py` (encerrar evento ou tirar um aluno com `--projeto`) | c4 `/usr/local/sbin` | idem |
+| `guest-admit.py` + `.service` (gatilho do reconciler, `:8099`) e `/etc/guest-reconciler/guest-admit.env` | c4 | idem |
+| Página de espera `evento-aguarde.html` | idp.maas `/opt/iam/haproxy-flags/` | [`files/evento-aguarde.html`](../../scripts/ansible-iam/roles/deploy/files/evento-aguarde.html), [`copy-archives.yml`](../../scripts/ansible-iam/roles/deploy/tasks/copy-archives.yml) |
 | Liga/desliga e encerramento | idp.maas + c4 | [`guest-event.yml`](../../scripts/configure-openstack/guest-event.yml) + [`inventory-evento.ini`](../../scripts/configure-openstack/inventory-evento.ini) |
-| Config do kolla (httpd do Keystone, `trusted_dashboard`, Horizon, `novncproxy_base_url`) | c4, c5, c6 | **feito à mão**, ver [§9](#9-mudanças-feitas-à-mão-no-kolla-a-portar-para-o-deploy-openstack-metal) |
+| Config do kolla (IdP e mapping do Keystone, httpd do Keystone, `trusted_dashboard`, Horizon, policy do Glance, `novncproxy_base_url`) | c4, c5, c6 | `deploy-openstack-metal` (privado), ver [§9](#9-config-do-kolla-no-deploy-openstack-metal) |
 
 ### 3.1 Quota de convidado ([`guest-quota.json`](../../scripts/configure-openstack/files/guest-quota.json))
 
@@ -161,6 +183,9 @@ vira autoritativo e tiraria, a cada login, o `member` que o reconciler deu.
 
 As flavors que cabem na quota (por exemplo `m1.medium` 2 vCPU/4 GB/20 GB e `m1.small`)
 têm no máximo 20 GB de disco local, então "1 VM e 20 GB" vale também sem volume.
+
+O volume, quando existe, vai pro tipo `ceph-rbd` (tipo padrão do projeto); os tipos LVM têm
+quota 0. Como mudar e o que mais dá pra limitar: [politica-de-limites.md](politica-de-limites.md).
 
 ## 4. Runbook
 
@@ -188,16 +213,21 @@ ssh nimbus 'ssh ubuntu@c4.os "source admin-openrc.sh && python3 /usr/local/sbin/
 Durante o evento:
 
 - **Divulgar** `https://<nome>/evento` (QR code). Avisar: "entre com sua conta
-  @estudante; se não aparecer *Launch Instance*, saia e entre de novo".
+  @estudante e espere a tela de preparo; se mesmo assim não aparecer *Launch Instance*,
+  saia e entre de novo". Manual pro aluno: [manual-do-estudante.md](manual-do-estudante.md).
 - **Quem já foi admitido:** `openstack project list --domain convidados --tags admitido`.
 - **Log do reconciler:** `journalctl -u guest-reconciler.service -f` (no c4).
-- **Tirar um convidado:** `openstack user set --disable <email> --domain convidados`, e
-  desligar o usuário no realm `convidados`.
+- **Tirar um convidado:** no c4, `python3 /usr/local/sbin/guest-cleanup.py --projeto <email>`
+  (lista) e depois com `--confirmar` (apaga VM, volume, projeto e usuário). Apagar ou
+  desligar também o usuário no realm `convidados`, senão ele entra de novo e ganha um
+  projeto novo.
+- **Realm:** depois de recriar o Keycloak (ou se alguém mexer no realm pelo console),
+  rodar `ansible-playbook -i inventory-evento.ini guest-realm.yml`.
 
 ## 5. Login Google (`@estudante.ufscar.br`)
 
-Hoje o realm tem só o usuário de **teste** local `teste@estudante.ufscar.br`. A senha
-está no OpenBao, em `secret/iam/convidados-teste`. Para ligar o Google:
+O Google está ligado desde 28/11. O realm não tem usuário local: o de teste foi apagado
+em 03/12 (o `secret/iam/convidados-teste` pode sair do OpenBao). Para recriar o Google do zero:
 
 1. **OAuth client no Google Cloud**, num projeto GCP:
    - tela de consentimento "Internal", se o projeto estiver na organização do Workspace
@@ -213,21 +243,23 @@ está no OpenBao, em `secret/iam/convidados-teste`. Para ligar o Google:
    - `firstBrokerLoginFlowAlias=convidados-first-broker-login`, que só cria a conta, sem
      vincular a contas existentes;
    - `trustEmail=true`;
-   - `syncMode=IMPORT`.
-4. **Pular a tela do Keycloak.** No `configure-openstack-oidc.yml`, usar
-   `convidados_oidc_conf: '{"auth_request_params": "kc_idp_hint=google"}'` e rodar o
-   playbook (ele reinicia o `keystone_httpd`).
+   - `syncMode=FORCE` (nome e e-mail voltam do Google a cada login).
+4. **Só Google, sem tela do Keycloak:** rodar `guest-realm.yml`. Ele cria o browser flow
+   `convidados-browser` (cookie ou *Identity Provider Redirector* pro `google`), deixa
+   e-mail e username editáveis só pelo admin e tira o `manage-account` das default roles.
+   O Keystone identifica o aluno pelo e-mail, então ele tem que ser sempre o do Google.
 5. **Testar** com uma conta `@estudante` e com uma conta Gmail pessoal (tem que ser
-   recusada). Depois apagar o usuário de teste, ou deixar: o `encerrar` apaga.
+   recusada).
 
 ## 6. Segurança: o que fica exposto
 
 | | Evento **aberto** | Evento **fechado** |
 |---|---|---|
-| Horizon público | sim, com login só por WebSSO (POST com senha leva 403) | 403 |
+| Horizon público | sim, com login só por WebSSO (POST de login sem escolha de SSO leva 403) | 403 |
 | Keystone público | só `/v3/auth/OS-FEDERATION/.../websso` e `/redirect_uri` | 403 |
 | Console noVNC | estático + websocket com token | **igual** |
-| Realm `convidados` | ligado | desligado |
+| Realm `convidados` | ligado, só Google (sem formulário de senha nem account console de fora) | desligado |
+| Página de espera / gatilho | `/evento/aguarde`, `/evento/admitir` | 403 |
 | Admissão (reconciler) | aberta | fechada |
 
 - **Console sempre aberto.** A página do noVNC é estática. O websocket faz o upgrade até
@@ -240,9 +272,9 @@ está no OpenBao, em `secret/iam/convidados-teste`. Para ligar o Google:
 - **Saída para a internet.** As VMs saem pela internet via SNAT do `evento-router`
   (`100.64.0.0/24` → UFSCar). Isso abre espaço para abuso (spam, mineração) com IP da
   universidade. Se incomodar, dá para tirar o gateway do router, mas aí não tem `apt`.
-- **Upload de imagem.** O Glance deixa `member` subir imagem e não tem quota por projeto
-  aqui. A mitigação seria uma policy do Glance negando `add_image` para
-  `project_domain_id` = domínio `convidados`, ou unified limits do Glance. **Pendente.**
+- **Imagens.** Convidado não cria imagem (upload, snapshot de VM, volume → imagem, import
+  por URL): policy do Glance nega `add_image` ao domínio `convidados` desde 03/12. O
+  catálogo é o das imagens públicas, curado pela equipe.
 - **Corrida na quota.** Duas VMs pedidas ao mesmo tempo podem passar pela API. A
   rechecagem do conductor põe a segunda em ERROR ("Quota exceeded for instances … 1 of 1"),
   então a quota vale, só que de forma assíncrona.
@@ -305,70 +337,52 @@ Quando a SIn criar `cloudlabs.dc.ufscar.br`:
    `https://cloudlabs.dc.ufscar.br/vnc_lite.html`, com restart do `nova_compute`.
 5. **Divulgação.** O link do evento passa a ser `https://cloudlabs.dc.ufscar.br/evento`.
 
-## 9. Mudanças feitas à mão no kolla (a portar para o `deploy-openstack-metal`)
+## 9. Config do kolla no `deploy-openstack-metal`
 
-Tudo isso some num `kolla-ansible reconfigure`/`deploy`. Cada arquivo tem backup
-`*.bak-20261128` ao lado.
+Branch `iam/convidados-acesso-publico` do `deploy-openstack-metal` (privado; PR #2, base
+`deploy-secomp`). Aplicada em produção em 03/12 a partir do `os-deploy-helper`, só nos
+serviços keystone, horizon e glance.
 
-| Host | Arquivo | Mudança | Container reiniciado |
-|---|---|---|---|
-| c4 | `/etc/kolla/keystone-httpd/httpd-keystone.conf` | `OIDCRedirectURI /redirect_uri` (era `http://eno3.c4.os:5000/redirect_uri`); **novo** `OIDCXForwardedHeaders X-Forwarded-Host X-Forwarded-Proto`; `OIDCDiscoverURL /redirect_uri?iss=…cloudlabs` (relativo); **novo** bloco abaixo | `keystone_httpd` |
-| c4 | `/etc/kolla/keystone-httpd/federation/oidc/metadata/*convidados*` | 9 arquivos (3 variantes × `.client/.conf/.provider`) | idem |
-| c4 | `/etc/kolla/keystone/keystone.conf` `[federation]` | `trusted_dashboard = https://cumulus.dc.ufscar.br/auth/websso/` e `… https://cloudlabs.dc.ufscar.br/auth/websso/` | `keystone` |
-| c4 | `/etc/kolla/horizon/_9999-custom-settings.py` | bloco "ACESSO PUBLICO + CONVIDADOS" no fim: `WEBSSO_CHOICES` + `WEBSSO_IDP_MAPPING` com `convidados_openid → (keycloak-convidados, openid)`, `SECURE_PROXY_SSL_HEADER`, `USE_X_FORWARDED_HOST`, `CSRF_TRUSTED_ORIGINS`, `WEBSSO_USE_HTTP_REFERER = False` | `horizon` |
-| c5, c6 | `/etc/kolla/nova-compute/nova.conf` `[vnc]` | `novncproxy_base_url = https://cumulus.dc.ufscar.br/vnc_lite.html` (era `http://eno3.c4.os:6080/vnc_lite.html`) | `nova_compute` |
+| Arquivo | O que faz |
+|---|---|
+| `etc/kolla/globals.yml` | IdP `keycloak-convidados` (domínio `convidados`, mapping `convidados_mapping`) em `keystone_identity_providers`/`keystone_identity_mappings` (o kolla **apaga IdP que não está declarado**); `keystone_federation_oidc_forwarded_headers`; `keystone_trusted_dashboards` com os nomes públicos |
+| `etc/kolla/config/keystone/httpd-keystone.conf` | override do httpd: `OIDCRedirectURI` e `OIDCDiscoverURL` relativos, `OIDCXForwardedHeaders X-Forwarded-Host X-Forwarded-Proto` e o `<LocationMatch>` do IdP de convidados (§2.2) |
+| `etc/kolla/config/keystone/convidados-mapping.json` | o mapping dos convidados (mesmo do Auth-repo) |
+| `etc/kolla/config/keystone/oidc-metadata/*convidados*` | `.conf`/`.provider` do issuer de convidados. Os `.client` têm o secret e ficam **fora do git** (só no helper) |
+| `etc/kolla/config/keystone/mapping-rules.json` | mapping da equipe igual ao de produção |
+| `etc/kolla/config/horizon/_9999-custom-settings.py` | opção "Convidados UFSCar", headers de proxy, `CSRF_TRUSTED_ORIGINS`, `LAUNCH_INSTANCE_DEFAULTS` (VM sem volume por padrão) |
+| `etc/kolla/config/glance/policy.yaml`, `etc/kolla/config/horizon/glance_policy.yaml` | `add_image` negado ao domínio `convidados` (na API e nos botões do Horizon) |
+| `etc/kolla/config/nova/nova-compute.conf` | `novncproxy_base_url` público. **Ainda não aplicado:** c5/c6 têm o valor à mão desde 28/11; o c4 ainda usa `eno3.c4.os:6080`, então o console de uma VM de convidado que cair no c4 não abre de fora |
 
-Bloco novo no `httpd-keystone.conf`, antes de `</VirtualHost>`:
+Cuidados ao aplicar:
 
-```apache
-    <LocationMatch /v3/auth/OS-FEDERATION/identity_providers/keycloak-convidados/protocols/openid/websso>
-      OIDCDiscoverURL /redirect_uri?iss=https%3A//cumulus.dc.ufscar.br%3A8443/realms/convidados
-      Require valid-user
-      AuthType openid-connect
-    </LocationMatch>
-```
+- **O `globals.yml` do helper tem coisas que não estão em branch nenhuma** (CloudKitty, port
+  forwarding). Não rodar `01-prepare-kolla.yml` (copia o globals da branch) até o globals real
+  ser commitado. Em 03/12 o bloco de convidados foi aplicado à mão no globals do helper e os
+  arquivos de `etc/kolla/config` foram copiados um a um.
+- Aplicar com `playbooks/04-kolla.yml` limitado às tags dos serviços, sem Rally nem
+  experimento rodando (o Keystone fica ~10 s fora).
+- Branches antigas do deploy têm um mapping da equipe desatualizado: não fazer deploy do
+  keystone a partir delas (ver [openstack-keystone-oidc-federation.md](openstack-keystone-oidc-federation.md) §6.3).
 
-Ao portar:
+Fora do kolla, versionado aqui no Auth-repo:
 
-- **IdP e mapping.** No kolla, IdP e mapping vêm de `keystone_identity_providers` /
-  `keystone_identity_mappings`, e o kolla **remove IdPs que não estão declarados**. O
-  `keycloak-convidados` precisa entrar lá (`openstack_domain: convidados`, mapping
-  `convidados_mapping`), senão um reconfigure apaga o IdP. O bloco `<LocationMatch>` e a
-  opção do Horizon também saem dessa lista.
-- **Redirect relativo.** O `OIDCRedirectURI` relativo e o `OIDCXForwardedHeaders`
-  provavelmente pedem override do template do `keystone-httpd`.
-- **`trusted_dashboard`.** Vem de `keystone_trusted_dashboards`.
-- **Console.** Mais simples por override em `nova-compute.conf`
-  (`[vnc] novncproxy_base_url`).
-- **Mapping antigo.** O `etc/kolla/config/keystone/mapping-rules.json` da branch
-  `deploy-secomp` **ainda dá `admin` no `openstack-project`**. Um reconfigure desfaz a
-  correção do mapping da equipe (ver
-  [openstack-keystone-oidc-federation.md](openstack-keystone-oidc-federation.md) §6.3).
-  Avisar os donos do repositório.
-
-Fora do kolla (não somem num reconfigure), feitos à mão e já versionados aqui:
-
-- **idp.maas** `/opt/iam`:
-  - `haproxy.cfg` e `docker-compose.yml` (com `*.bak-20261128`);
-  - `haproxy-flags/evento.map`.
-
-  O `haproxy.cfg` de produção ainda tem o frontend antigo do OpenFGA (8080), que já saiu
-  do repo.
-- **Keycloak:** realm `convidados`, client `openstack-convidados`, usuário de teste;
-  `redirectUris` públicos no `openstack-auth`.
-- **OpenBao:** `secret/iam/openstack-convidados`, `secret/iam/convidados-teste`.
+- **idp.maas** `/opt/iam`: `haproxy.cfg`, `docker-compose.yml`, `haproxy-flags/evento.map` e
+  `haproxy-flags/evento-aguarde.html` (role `deploy`). O OpenFGA foi desligado em 03/12.
+- **Keycloak:** realm `convidados` e client `openstack-convidados` (`schema-convidados.json` +
+  `guest-realm.yml`); `redirectUris` públicos no `openstack-auth`.
+- **OpenBao:** `secret/iam/openstack-convidados`, `secret/iam/google`.
 - **Keystone/Neutron:** domínio, IdP, mapping, protocolo, `evento-net`/`evento-sub`/`evento-router`,
-  quota `rbac_policies=1000` do projeto admin.
-- **c4:** reconciler, cleanup, quota, flag, systemd timer (`guest-reconciler.timer`, ativo).
+  quota `rbac_policies=1000` do projeto admin (`configure-openstack-oidc.yml`).
+- **c4:** `guest-reconciler` (timer), `guest-admit`, `guest-cleanup.py`, quota, flag de admissão.
 
 ### Rollback
 
-- **Kolla:** copiar cada `*.bak-20261128` por cima do arquivo e reiniciar o container da
-  tabela.
-- **HAProxy:**
-  1. `cp /opt/iam/{haproxy.cfg,docker-compose.yml}.bak-20261128` por cima dos atuais;
-  2. `docker compose up -d haproxy`.
 - **Desligar só o acesso público:** `-e evento=fechado`.
+- **HAProxy:** cada mudança deixa `/opt/iam/haproxy.cfg.bak-<data>`. Voltar com
+  `sudo sh -c 'cat haproxy.cfg.bak-<data> > haproxy.cfg'` e `docker kill -s HUP haproxy`
+  (editar no lugar: o arquivo é montado sozinho, ver [reiniciar-servicos.md](reiniciar-servicos.md) §3).
+- **Kolla:** voltar os arquivos no helper e reaplicar as mesmas tags.
 
 ## 10. Lições do caminho
 
