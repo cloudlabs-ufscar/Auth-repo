@@ -13,10 +13,32 @@
     dest: "{{ keycloak_schema_path }}"
     mode: "0644"
 
+- name: Copy Keycloak guests realm schema (convidados)
+  ansible.builtin.copy:
+    src: schema-convidados.json
+    dest: "{{ keycloak_convidados_schema_path }}"
+    mode: "0644"
+
 - name: Copy HAProxy Configuration from template
   ansible.builtin.copy:
     src: haproxy.cfg
     dest: "{{ haproxy_cfg_path }}"
+    mode: "0644"
+
+- name: Create HAProxy flags directory (liga/desliga do OpenStack publico)
+  ansible.builtin.file:
+    path: "{{ haproxy_flags_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# force: false -> um redeploy nunca muda o estado do evento (aberto/fechado).
+- name: Seed HAProxy event flag as closed
+  ansible.builtin.copy:
+    content: "evento fechado\n"
+    dest: "{{ haproxy_flags_dir }}/evento.map"
+    force: false
     mode: "0644"
 
 - name: Copy jar archive for keycloak github org validator plugin

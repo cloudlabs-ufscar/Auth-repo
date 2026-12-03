@@ -1,0 +1,77 @@
+{
+  "realm": "convidados",
+  "displayName": "CloudLabs UFSCar - Convidados",
+  "enabled": false,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "editUsernameAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "ssoSessionIdleTimeout": 7200,
+  "ssoSessionMaxLifespan": 36000,
+  "eventsListeners": [
+    "jboss-logging"
+  ],
+  "clients": [
+    {
+      "clientId": "openstack-convidados",
+      "name": "OpenStack (convidados)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${env.OPENSTACK_CONVIDADOS_CLIENT_SECRET:}",
+      "redirectUris": [
+        "https://cumulus.dc.ufscar.br/redirect_uri",
+        "https://cloudlabs.dc.ufscar.br/redirect_uri"
+      ],
+      "webOrigins": [],
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
+      "attributes": {}
+    }
+  ],
+  "identityProviders": [
+    {
+      "alias": "google",
+      "displayName": "Conta UFSCar (@estudante.ufscar.br)",
+      "providerId": "google",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "firstBrokerLoginFlowAlias": "convidados-first-broker-login",
+      "config": {
+        "clientId": "${env.GOOGLE_CLIENT_ID:}",
+        "clientSecret": "${env.GOOGLE_CLIENT_SECRET:}",
+        "hostedDomain": "estudante.ufscar.br",
+        "defaultScope": "openid email profile",
+        "syncMode": "IMPORT",
+        "useJwksUrl": "true"
+      }
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "convidados-first-broker-login",
+      "description": "Primeiro login Google: cria a conta do convidado. Nao vincula a contas existentes nem pede senha local.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "idp-create-user-if-unique",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ]
+}

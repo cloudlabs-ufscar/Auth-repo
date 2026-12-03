@@ -19,3 +19,9 @@ github_client_id: ""
 github_client_secret: ""
 
 openstack_client_secret: ""
+openstack_convidados_client_secret: ""
+
+# Opcional: sem secret/iam/google no OpenBao o realm convidados sobe sem o
+# login Google funcionando (so importa num banco novo; ver doc de convidados).
+google_client_id: ""
+google_client_secret: ""
