@@ -61,7 +61,9 @@
   ansible.builtin.template:
     src: docker-compose.yml.j2
     dest: "{{ docker_compose_path }}"
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0600"  # tem os segredos do IAM
 
 - name: Copy certbot cron job from template
   ansible.builtin.template:
