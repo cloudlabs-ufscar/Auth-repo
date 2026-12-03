@@ -1,4 +1,5 @@
 {
+  "default_volume_type": "ceph-rbd",
   "compute": {
     "instances": 1,
     "cores": 2,
@@ -12,7 +13,11 @@
     "per_volume_gigabytes": 20,
     "snapshots": 0,
     "backups": 0,
-    "backup_gigabytes": 0
+    "backup_gigabytes": 0,
+    "volumes_lvm-1": 0,
+    "gigabytes_lvm-1": 0,
+    "volumes___DEFAULT__": 0,
+    "gigabytes___DEFAULT__": 0
   },
   "network": {
     "floating_ips": 0,

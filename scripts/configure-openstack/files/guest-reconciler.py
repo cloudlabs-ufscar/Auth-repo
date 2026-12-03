@@ -9,7 +9,8 @@ nao da pra criar nada, entao a quota padrao do projeto nao chega a valer.
 Este script roda pelo guest-reconciler.timer. Para cada projeto do dominio
 ainda sem a tag `admitido`, e so com a admissao aberta, ele:
 
-  1. aplica a quota de convidado (guest-quota.json: nova, cinder, neutron, octavia);
+  1. aplica a quota de convidado (guest-quota.json: nova, cinder com quota por
+     tipo de volume e tipo padrao do projeto, neutron, octavia);
   2. compartilha a rede `evento-net` com o projeto (RBAC access_as_shared);
   3. da `member` ao dono (o usuario do dominio com o mesmo nome do projeto);
   4. poe a tag `admitido`.
@@ -49,9 +50,28 @@ def admission_open():
         return False
 
 
+def set_default_volume_type(conn, project_id, type_name):
+    """Tipo de volume padrao do projeto (Cinder >= 3.62).
+
+    Sem isso o volume do boot-por-volume cai no tipo padrao do cluster
+    (`__DEFAULT__`, backend LVM do c4): o Cinder baixa e converte a imagem
+    qcow2 por ~4 min e o Nova desiste em 187 s. No RBD leva ~1 min.
+    """
+    vtype = conn.block_storage.find_type(type_name, ignore_missing=False)
+    resp = conn.block_storage.put(
+        f"/default-types/{project_id}",
+        json={"default_type": {"volume_type": vtype.id}},
+        microversion="3.62",
+    )
+    resp.raise_for_status()
+
+
 def apply_quota(conn, project_id, quota):
     conn.set_compute_quotas(project_id, **quota["compute"])
+    # "volume" aceita tambem quota por tipo (volumes_<tipo>, gigabytes_<tipo>).
     conn.set_volume_quotas(project_id, **quota["volume"])
+    if quota.get("default_volume_type"):
+        set_default_volume_type(conn, project_id, quota["default_volume_type"])
     conn.network.update_quota(project_id, **quota["network"])
     if quota.get("load_balancer") and conn.has_service("load-balancer"):
         conn.load_balancer.update_quota(project_id, **quota["load_balancer"])
