@@ -12,8 +12,12 @@ ainda sem a tag `admitido`, e so com a admissao aberta, ele:
   1. aplica a quota de convidado (guest-quota.json: nova, cinder com quota por
      tipo de volume e tipo padrao do projeto, neutron, octavia);
   2. compartilha a rede `evento-net` com o projeto (RBAC access_as_shared);
-  3. da `member` ao dono (o usuario do dominio com o mesmo nome do projeto);
-  4. poe a tag `admitido`.
+  3. fecha o security group `default` do projeto (ver close_default_sg);
+  4. da `member` ao dono (o usuario do dominio com o mesmo nome do projeto);
+  5. poe a tag `admitido`.
+
+Com --isolar-admitidos, roda so o passo 3 nos projetos ja admitidos (uma vez,
+pra quem entrou antes dessa regra existir) e sai.
 
 A ordem importa. O `member` so vem depois da quota, entao nunca existe janela
 com a quota padrao (10 VMs, 1000 GB, 50 floating IPs). Se algo falha no meio,
@@ -89,6 +93,35 @@ def share_network(conn, net, project_id):
     )
 
 
+OPEN_PREFIXES = (None, "0.0.0.0/0", "::/0")
+
+
+def close_default_sg(conn, project_id):
+    """Isola as VMs do projeto das VMs dos outros convidados na evento-net.
+
+    A evento-net e uma L2 so pra todos os convidados: quem isola um aluno do
+    outro e o security group. Nao da pra confiar no template de regras do
+    `default` da nuvem (openstack default security group rule list), que os
+    admins podem mudar a qualquer hora; entao sai toda regra de entrada sem
+    origem restrita e ficam as padrao do Neutron: entrada so do proprio grupo
+    e saida livre. O aluno ainda pode abrir a propria VM de proposito.
+
+    Devolve quantas regras apagou (0 = ja estava fechado).
+    """
+    # Listar filtrando por projeto faz o Neutron criar o `default` se ainda nao existe.
+    sg = next((s for s in conn.network.security_groups(project_id=project_id)
+               if s.name == "default"), None)
+    if sg is None:
+        raise RuntimeError("projeto sem security group default")
+    removed = 0
+    for rule in conn.network.security_group_rules(security_group_id=sg.id, direction="ingress"):
+        if (rule.remote_group_id is None and rule.remote_address_group_id is None
+                and rule.remote_ip_prefix in OPEN_PREFIXES):
+            conn.network.delete_security_group_rule(rule)
+            removed += 1
+    return removed
+
+
 def admit(conn, project, domain, net, member, quota):
     owner = conn.identity.find_user(project.name, domain_id=domain.id)
     if owner is None:
@@ -96,16 +129,33 @@ def admit(conn, project, domain, net, member, quota):
         return False
     apply_quota(conn, project.id, quota)
     share_network(conn, net, project.id)
+    close_default_sg(conn, project.id)
     conn.identity.assign_project_role_to_user(project, owner, member)
     project.add_tag(conn.identity, TAG)
-    log.info("%s: admitido (quota, %s, member)", project.name, NETWORK)
+    log.info("%s: admitido (quota, %s, sg fechado, member)", project.name, NETWORK)
     return True
+
+
+def isolate_admitted(conn, domain):
+    failed = 0
+    for project in conn.identity.projects(domain_id=domain.id):
+        if TAG not in (project.tags or []):
+            continue
+        try:
+            log.info("%s: %d regra(s) de entrada aberta removida(s)",
+                     project.name, close_default_sg(conn, project.id))
+        except Exception:
+            failed += 1
+            log.exception("%s: falhou", project.name)
+    return 1 if failed else 0
 
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     conn = openstack.connect()
     domain = conn.identity.find_domain(DOMAIN, ignore_missing=False)
+    if "--isolar-admitidos" in sys.argv:
+        return isolate_admitted(conn, domain)
     pending = [p for p in conn.identity.projects(domain_id=domain.id) if TAG not in (p.tags or [])]
     if not pending:
         return 0

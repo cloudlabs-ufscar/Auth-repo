@@ -13,6 +13,7 @@
 | Disco | 1 volume de até 20 GB, só no tipo `ceph-rbd`; 0 snapshot, 0 backup | `guest-quota.json` → `volume`, `default_volume_type` | `guest-reconciler` |
 | Rede | nada próprio: 0 rede, 0 subnet, 0 router, 0 floating IP; 3 portas, 3 SGs, 30 regras | `guest-quota.json` → `network` | `guest-reconciler` |
 | Rede do evento | `evento-net` compartilhada (RBAC por projeto), saída pra internet por SNAT | `guest-reconciler.py` (`share_network`) | `guest-reconciler` |
+| Isolamento entre alunos | SG `default` só aceita entrada do próprio grupo; sem IP público e sem VPN (acesso pelo console) | `guest-reconciler.py` (`close_default_sg`) | `guest-reconciler` |
 | Load balancer | 0 | `guest-quota.json` → `load_balancer` | `guest-reconciler` |
 | Imagens | não sobe imagem nem gera imagem (snapshot de VM, volume → imagem, import por URL); usa o catálogo público | `deploy-openstack-metal`: `etc/kolla/config/glance/policy.yaml` (`add_image`) e `etc/kolla/config/horizon/glance_policy.yaml` | Glance (policy) e Horizon (esconde os botões) |
 | Boot por volume | desligado por padrão no *Launch Instance* | `deploy-openstack-metal`: `_9999-custom-settings.py` (`LAUNCH_INSTANCE_DEFAULTS`) | Horizon |
@@ -29,12 +30,13 @@
    cada projeto do domínio `convidados` sem a tag `admitido` e, **só se a admissão estiver aberta**:
    1. aplica `guest-quota.json` (inclusive o tipo de volume padrão do projeto);
    2. compartilha a `evento-net` com o projeto;
-   3. dá `member` ao dono;
-   4. põe a tag `admitido`.
+   3. fecha o SG `default` do projeto (entrada só do próprio grupo);
+   4. dá `member` ao dono;
+   5. põe a tag `admitido`.
 
    A ordem garante que o `member` só chega depois da quota. Se um passo falha, a tag não entra e o próximo ciclo
    refaz tudo (todos os passos são idempotentes).
-3. **Depois de admitido,** o reconciler não mexe mais no projeto. Mudar o JSON **não** muda quem já entrou (ver §3).
+3. **Depois de admitido,** o reconciler não mexe mais no projeto (a exceção é `--isolar-admitidos`, que só fecha o SG `default`, rodado uma vez à mão). Mudar o JSON **não** muda quem já entrou (ver §3).
 
 O que não é quota é policy: imagem (Glance), botões do Horizon, login (Keycloak). Essas valem pra todo o domínio
 `convidados` na hora em que forem aplicadas, inclusive pra quem já entrou.
@@ -77,6 +79,8 @@ pelo domínio do e-mail.
 | Tipos de volume que o aluno vê | tipo privado + `volume type set --project` | hoje a quota zera `lvm-1` e `__DEFAULT__` |
 | Banda | QoS do Neutron na `evento-net` (`network qos policy`) | não usado. Recomendado antes de evento grande: o SNAT sai pelo mesmo link do campus |
 | Destinos de saída | regras no router/SG da `evento-net` | não usado (saída livre) |
+| Regras de SG do aluno | policy do Neutron (`create_security_group_rule`) | não usado: o aluno pode abrir a própria VM. Pendência ([§12 do desenho](convidados-e-acesso-publico.md#12-pendências-da-rede-dos-convidados)) |
+| Acesso à VM sem IP público | VPN com login OIDC | pendência ([§12 do desenho](convidados-e-acesso-publico.md#12-pendências-da-rede-dos-convidados)) |
 | Redes compartilhadas de outros projetos | RBAC do Neutron | a conferir na matriz de testes (`kubernetes-network`, `magnum-nodes`) |
 | Magnum | `openstack coe quotas` | a conferir; sem rede/router/FIP próprios, criar cluster não deveria fechar |
 | Imagens por contagem/tamanho | unified limits (`image_count_total`…) | não usado (o Glance daqui não liga `use_keystone_limits`); a policy já bloqueia |

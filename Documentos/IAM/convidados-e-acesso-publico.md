@@ -124,8 +124,10 @@ Assim o `origin` do WebSSO sai `https://<nome>/auth/websso/`, e esse endereço e
    projeto sem a tag `admitido`. Se a admissão estiver aberta, ele faz, nesta ordem:
    1. aplica a quota de convidado;
    2. compartilha a `evento-net` com o projeto (RBAC `access_as_shared`);
-   3. dá **`member`** ao dono;
-   4. põe a tag `admitido`.
+   3. fecha o SG `default` do projeto: tira toda regra de entrada sem origem restrita e
+      deixa só entrada do próprio grupo e saída livre;
+   4. dá **`member`** ao dono;
+   5. põe a tag `admitido`.
 
    O `member` só vem depois da quota, então **nunca existe janela com a quota padrão** do
    projeto (10 VMs, 1000 GB, 50 floating IPs).
@@ -271,9 +273,12 @@ Pra mudar os domínios aceitos, trocar nos três lugares juntos: `convidados-map
   com token inválido (101), mas o `nova-novncproxy` valida o token logo depois e derruba
   a conexão: sem um token de uso único, gerado pelo Nova para alguém logado, não sai
   imagem nenhuma. Testado: com token real chega `RFB 003.008`.
-- **Rede compartilhada.** Os convidados dividem a `evento-net` (mesma L2). O SG `default`
-  de cada projeto só aceita entrada do próprio SG, então um convidado não alcança a VM
-  do outro, a não ser que abra o próprio SG.
+- **Rede compartilhada, isolada por SG.** Os convidados dividem a `evento-net` (mesma L2,
+  com port security do OVN contra spoofing de IP/MAC). O isolamento entre alunos é o SG
+  `default` de cada projeto, que o reconciler fecha na admissão (entrada só do próprio
+  grupo): um convidado não alcança a VM do outro. O aluno ainda pode abrir **a própria** VM
+  criando regra no SG dele; ver §12. Projetos admitidos antes dessa regra (03/12):
+  `guest-reconciler.py --isolar-admitidos`, uma vez.
 - **Saída para a internet.** As VMs saem pela internet via SNAT do `evento-router`
   (`100.64.0.0/24` → UFSCar). Isso abre espaço para abuso (spam, mineração) com IP da
   universidade. Se incomodar, dá para tirar o gateway do router, mas aí não tem `apt`.
@@ -428,3 +433,26 @@ Para a equipe, que hoje usa peers WireGuard feitos à mão:
   bloquear no NetBird.
 - **Pré-requisito:** o routing peer fica na nimbus e precisa de quem tem root lá.
 - **Break-glass:** o `wg0` atual continua.
+
+## 12. Pendências da rede dos convidados
+
+Hoje o aluno acessa a VM só pelo console no navegador: a VM não tem IP público e o evento não dá
+VPN. Fica pra depois:
+
+- **VPN pro aluno chegar na própria VM.** Recomendação: overlay com login OIDC pelo realm
+  `convidados` (NetBird, o mesmo do §11, ou Headscale). O aluno instala o cliente na VM e no
+  notebook e entra com a conta UFSCar. A política libera cada usuário só pros próprios
+  dispositivos. Assim não precisa de gateway na `evento-net` nem de IP público, e o isolamento
+  vem da identidade, não de tabela de IP. PoC antes: confirmar que a ferramenta tem essa
+  política "só os próprios dispositivos" pronta e que a VM fecha o túnel saindo pelo SNAT.
+  Alternativa sob controle total: um gateway WireGuard na `evento-net`, com um peer por aluno
+  gerado pelo reconciler e um firewall que libera só as portas do projeto dele. É mais código
+  nosso: chaves, entrega da config atrás do Keycloak, firewall sincronizado com as VMs.
+- **Aluno abrindo o próprio SG.** Hoje ele pode criar regra de entrada de qualquer origem e
+  expor a própria VM aos colegas. Pra travar: policy do Neutron (no `deploy-openstack-metal`)
+  negando `create_security_group_rule` ao domínio `convidados`. O reconciler passaria a pôr
+  as regras úteis (por exemplo, SSH vindo da faixa da VPN).
+- **Rede própria por aluno: não compensa.** Uma rede por projeto sem router próprio não sai
+  pra internet. Com router próprio, cada um gasta um IP da `ext`, e o pool `external-gw` tem
+  64. E rede por projeto atrás de um router só continua roteando entre os alunos, então
+  quem isola é o SG do mesmo jeito.
