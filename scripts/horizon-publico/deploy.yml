@@ -1,0 +1,166 @@
+# Horizon publico dos convidados numa VM propria, fora do kolla e do c4.
+# Por que e como: Documentos/IAM/analise-horizon-duplo-e-lb.md e o README desta pasta.
+#
+#   ansible-playbook -i inventory.ini deploy.yml        # da nimbus
+#
+# Idempotente. A VM sai do MAAS (ver README); o HAProxy do idp.maas aponta pra ela.
+
+- name: Horizon publico dos convidados
+  hosts: horizon_publico
+  become: true
+  gather_facts: false
+  vars:
+    # A mesma imagem que o kolla usa no c4, sem a camada de Magnum (painel desligado aqui).
+    horizon_image: quay.io/openstack.kolla/horizon:2026.1-ubuntu-noble
+    openstack_controller: c4.os
+    base_dir: /opt/horizon-publico
+    # HAProxy do idp.maas. Hoje o idp.maas chega na 192.168.200.0/24 pela nimbus, com
+    # NAT (origem 192.168.200.1, a mesma dos clientes da VPN); a .111 vale quando ele
+    # ganhar rota direta pela propria interface nessa rede.
+    haproxy_from: [192.168.200.111, 192.168.200.1]
+    ssh_from: [192.168.69.1, 192.168.200.1]   # nimbus
+    maas_ip: 192.168.69.1
+    openstack_ip: 192.168.200.254
+    openstack_ports: [5000, 8774, 8776, 8780, 8889, 9292, 9511, 9696, 9876]
+  handlers:
+    - name: Restart horizon
+      ansible.builtin.command: docker compose up -d --force-recreate horizon
+      args:
+        chdir: "{{ base_dir }}"
+  tasks:
+    - name: Install docker and memcached
+      ansible.builtin.apt:
+        name: [docker.io, docker-compose-v2, memcached, nftables]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # Sessao do Horizon publico: so local (o padrao do pacote escuta em 127.0.0.1).
+    - name: Enable memcached
+      ansible.builtin.systemd:
+        name: memcached
+        enabled: true
+        state: started
+
+    - name: Ensure directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+      loop: ["{{ base_dir }}", "{{ base_dir }}/config"]
+
+    - name: Install compose and Horizon config
+      ansible.builtin.copy:
+        src: "files/{{ item.src }}"
+        dest: "{{ base_dir }}/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0640"
+      loop:
+        - { src: docker-compose.yml, dest: docker-compose.yml }
+        - { src: config.json, dest: config/config.json }
+        - { src: horizon-uwsgi.ini, dest: config/horizon-uwsgi.ini }
+        - { src: _9998-publico-settings.py, dest: config/_9998-publico-settings.py }
+        - { src: _9990_remove_api_access.py, dest: config/_9990_remove_api_access.py }
+      notify: Restart horizon
+
+    - name: Set the image in .env
+      ansible.builtin.copy:
+        content: "HORIZON_IMAGE={{ horizon_image }}\n"
+        dest: "{{ base_dir }}/.env"
+        mode: "0640"
+      notify: Restart horizon
+
+    - name: Generate SECRET_KEY (only once; never leaves the VM)
+      ansible.builtin.shell: |
+        umask 077
+        python3 -c 'import secrets; print(secrets.token_hex(32))' > {{ base_dir }}/config/secret_key
+      args:
+        creates: "{{ base_dir }}/config/secret_key"
+      notify: Restart horizon
+
+    # Fonte da regra: deploy-openstack-metal (etc/kolla/config/horizon/glance_policy.yaml).
+    - name: Read the Horizon glance policy from the kolla config on c4
+      ansible.builtin.command: >-
+        ssh -o BatchMode=yes ubuntu@{{ openstack_controller }}
+        sudo cat /etc/kolla/horizon/glance_policy.yaml
+      delegate_to: localhost
+      become: false
+      register: _glance_policy
+      changed_when: false
+
+    - name: Install the glance policy
+      ansible.builtin.copy:
+        content: "{{ _glance_policy.stdout }}\n"
+        dest: "{{ base_dir }}/config/glance_policy.yaml"
+        mode: "0640"
+      notify: Restart horizon
+
+    - name: Check the Horizon image
+      ansible.builtin.command: docker image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{ horizon_image }}
+      register: _img
+      failed_when: false
+      changed_when: false
+
+    # Sem registry interno: a imagem vem do c4 pela nimbus (a VM nao sai pra internet).
+    - name: Copy the image from c4 (docker save | docker load)
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        ssh -o BatchMode=yes ubuntu@{{ openstack_controller }} "sudo docker save {{ horizon_image }}"
+        | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new ubuntu@{{ inventory_hostname }} "sudo docker load"
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      become: false
+      when: _img.rc != 0
+      notify: Restart horizon
+
+    - name: Start Horizon
+      ansible.builtin.command: docker compose up -d
+      args:
+        chdir: "{{ base_dir }}"
+      register: _up
+      changed_when: "'Started' in _up.stderr or 'Created' in _up.stderr"
+
+    - name: Flush handlers
+      ansible.builtin.meta: flush_handlers
+
+    # O 1o start roda collectstatic + compress (alguns minutos).
+    - name: Wait for the login page
+      ansible.builtin.command: >-
+        curl -s -o /dev/null -w '%{http_code}' -H 'Host: cumulus.dc.ufscar.br'
+        -H 'X-Forwarded-Proto: https' http://127.0.0.1/auth/login/
+      register: _login
+      until: _login.stdout == '200'
+      retries: 60
+      delay: 10
+      changed_when: false
+
+    # Firewall por ultimo. Se a regra nova cortar o SSH, ela se desfaz sozinha em 2 min.
+    - name: Install nftables rules
+      ansible.builtin.template:
+        src: templates/nftables.conf.j2
+        dest: /etc/nftables.conf
+        mode: "0644"
+      register: _nft
+
+    - name: Apply nftables with automatic rollback
+      ansible.builtin.shell: |
+        systemctl stop nft-rollback.timer nft-rollback.service 2>/dev/null || true
+        systemd-run --unit nft-rollback --on-active=120 /usr/sbin/nft delete table inet horizon_publico
+        nft -f /etc/nftables.conf
+      when: _nft.changed
+
+    - name: Reconnect through the new rules
+      ansible.builtin.meta: reset_connection
+
+    - name: Confirm (cancels the rollback)
+      ansible.builtin.shell: systemctl stop nft-rollback.timer 2>/dev/null || true
+      when: _nft.changed
+
+    - name: Enable nftables at boot
+      ansible.builtin.systemd:
+        name: nftables
+        enabled: true
