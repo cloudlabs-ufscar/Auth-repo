@@ -38,13 +38,15 @@ def kc(*args, body=None):
     cmd = KCADM + list(args) + ["-r", REALM]
     if body is not None:
         cmd += ["-f", "-"]
-    out = subprocess.run(
+    res = subprocess.run(
         cmd,
         input=json.dumps(body) if body is not None else "",
         capture_output=True,
         text=True,
-        check=True,
-    ).stdout.strip()
+    )
+    if res.returncode != 0:
+        sys.exit(f"kcadm {' '.join(args)} falhou: {res.stderr.strip()}")
+    out = res.stdout.strip()
     return json.loads(out) if out.startswith(("{", "[")) else None
 
 
