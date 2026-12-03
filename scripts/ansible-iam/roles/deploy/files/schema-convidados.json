@@ -15,6 +15,7 @@
   "eventsListeners": [
     "jboss-logging"
   ],
+  "browserFlow": "convidados-browser",
   "clients": [
     {
       "clientId": "openstack-convidados",
@@ -51,7 +52,7 @@
         "clientSecret": "${env.GOOGLE_CLIENT_SECRET:}",
         "hostedDomain": "estudante.ufscar.br",
         "defaultScope": "openid email profile",
-        "syncMode": "IMPORT",
+        "syncMode": "FORCE",
         "useJwksUrl": "true"
       }
     }
@@ -72,6 +73,38 @@
           "userSetupAllowed": false
         }
       ]
+    },
+    {
+      "alias": "convidados-browser",
+      "description": "Login so pelo Google: sessao existente ou redireciona direto, sem formulario de senha",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "identity-provider-redirector",
+          "authenticatorConfig": "convidados-google",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "convidados-google",
+      "config": {
+        "defaultProvider": "google"
+      }
     }
   ]
 }
