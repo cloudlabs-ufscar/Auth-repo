@@ -381,7 +381,7 @@
         fi
         if ! $os identity provider show keycloak-convidados -f value -c id >/dev/null 2>&1; then
           $os identity provider create keycloak-convidados --remote-id "{{ keycloak_convidados_realm_url }}" \
-            --domain convidados --description "Keycloak realm convidados (Google @estudante.ufscar.br)" >/dev/null
+            --domain convidados --description "Keycloak realm convidados (Google @estudante.ufscar.br e @ufscar.br)" >/dev/null
           changed=yes
         fi
         if ! $os federation protocol show openid --identity-provider keycloak-convidados -f value -c id >/dev/null 2>&1; then

@@ -1,12 +1,13 @@
 # Manual do estudante: sua VM no CloudLabs UFSCar
 
 Você ganha um projeto próprio no OpenStack da UFSCar, com espaço pra **uma máquina virtual**.
-Tudo pelo navegador, com a sua conta `@estudante.ufscar.br`.
+Tudo pelo navegador, com a sua conta Google da UFSCar (`@estudante.ufscar.br` ou `@ufscar.br`).
 
 ## 1. Entrar
 
 1. Abra **https://cumulus.dc.ufscar.br/evento** (ou o QR code do evento).
-2. Entre com a sua conta Google **@estudante.ufscar.br**. Conta pessoal (Gmail) ou `@ufscar.br` não entram.
+2. Entre com a sua conta Google da UFSCar: **@estudante.ufscar.br** (alunos) ou **@ufscar.br** (professores).
+   Conta pessoal (Gmail) não entra.
 3. No primeiro acesso aparece **"Preparando seu projeto"** por alguns segundos. Espere: a página segue sozinha.
 4. Você cai no painel do seu projeto (o nome do projeto é o seu e-mail).
 

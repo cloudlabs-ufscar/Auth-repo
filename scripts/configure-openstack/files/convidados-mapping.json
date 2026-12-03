@@ -26,7 +26,8 @@
       {
         "type": "OIDC-email",
         "any_one_of": [
-          ".*@estudante\\.ufscar\\.br$"
+          "^[^@]+@estudante\\.ufscar\\.br$",
+          "^[^@]+@ufscar\\.br$"
         ],
         "regex": true
       }

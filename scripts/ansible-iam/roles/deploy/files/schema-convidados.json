@@ -40,7 +40,7 @@
   "identityProviders": [
     {
       "alias": "google",
-      "displayName": "Conta UFSCar (@estudante.ufscar.br)",
+      "displayName": "Conta UFSCar (@estudante.ufscar.br ou @ufscar.br)",
       "providerId": "google",
       "enabled": true,
       "trustEmail": true,
@@ -50,7 +50,7 @@
       "config": {
         "clientId": "${env.GOOGLE_CLIENT_ID:}",
         "clientSecret": "${env.GOOGLE_CLIENT_SECRET:}",
-        "hostedDomain": "estudante.ufscar.br",
+        "hostedDomain": "estudante.ufscar.br,ufscar.br",
         "defaultScope": "openid email profile",
         "syncMode": "FORCE",
         "useJwksUrl": "true"

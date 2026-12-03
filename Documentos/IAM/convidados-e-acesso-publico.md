@@ -22,8 +22,8 @@ Dois problemas de partida:
 A solução tem quatro peças:
 
 - **Só navegador.** Convidados usam Horizon e console noVNC, por um nome público na 443.
-- **Login com conta institucional.** Qualquer conta `@estudante.ufscar.br` (Google
-  Workspace) entra, num realm separado do Keycloak (`convidados`).
+- **Login com conta institucional.** Qualquer conta Google Workspace da UFSCar
+  (`@estudante.ufscar.br`, alunos, ou `@ufscar.br`, professores e servidores) entra, num realm separado do Keycloak (`convidados`).
 - **Projeto e quota automáticos.** Cada convidado ganha um projeto próprio no domínio
   `convidados` com quota pequena: 1 VM, 2 vCPU, 4 GB de RAM, 20 GB de disco e nenhum
   IP público.
@@ -109,16 +109,16 @@ Assim o `origin` do WebSSO sai `https://<nome>/auth/websso/`, e esse endereço e
 ### 2.3 Fluxo do convidado
 
 1. O convidado abre `https://<nome>/evento`, ou o Horizon público e escolhe
-   **"Convidados UFSCar (@estudante.ufscar.br)"**.
+   **"Convidados UFSCar"**.
 2. Keystone → `mod_auth_openidc` → Keycloak, realm `convidados`, client
    `openstack-convidados` (implicit, `id_token`). O browser flow do realm
    (`convidados-browser`) pula a tela do Keycloak: com sessão, volta direto; sem sessão, vai
-   direto ao Google com `hd=estudante.ufscar.br`. Não existe formulário de senha.
+   direto ao Google com `hd=estudante.ufscar.br,ufscar.br`. Não existe formulário de senha.
 3. O Keystone aplica o mapping `convidados_mapping`
    ([`scripts/configure-openstack/files/convidados-mapping.json`](../../scripts/configure-openstack/files/convidados-mapping.json),
    **schema 1.0**). Ele cria o usuário federado `<email>` e o projeto `<email>` no
    domínio `convidados`, com a role **`reader`**. O e-mail precisa casar com
-   `.*@estudante\.ufscar\.br$`; senão o login é recusado. Essa trava vale mesmo que o
+   `^[^@]+@estudante\.ufscar\.br$` ou `^[^@]+@ufscar\.br$`; senão o login é recusado. Essa trava vale mesmo que o
    Keycloak deixe passar.
 4. O **guest-reconciler** (no c4; timer de 20 s, ou na hora pelo gatilho do passo 5) acha o
    projeto sem a tag `admitido`. Se a admissão estiver aberta, ele faz, nesta ordem:
@@ -224,22 +224,24 @@ Durante o evento:
 - **Realm:** depois de recriar o Keycloak (ou se alguém mexer no realm pelo console),
   rodar `ansible-playbook -i inventory-evento.ini guest-realm.yml`.
 
-## 5. Login Google (`@estudante.ufscar.br`)
+## 5. Login Google (`@estudante.ufscar.br` e `@ufscar.br`)
 
 O Google está ligado desde 28/11. O realm não tem usuário local: o de teste foi apagado
 em 03/12 (o `secret/iam/convidados-teste` pode sair do OpenBao). Para recriar o Google do zero:
 
 1. **OAuth client no Google Cloud**, num projeto GCP:
-   - tela de consentimento "Internal", se o projeto estiver na organização do Workspace
-     `estudante.ufscar.br` (fale com a SIn); senão "External" com os escopos básicos
-     (`openid email profile`);
+   - tela de consentimento "External" com os escopos básicos (`openid email profile`).
+     "Internal" só serve se `estudante.ufscar.br` e `ufscar.br` forem a mesma organização
+     do Workspace (fale com a SIn): com "Internal", conta da outra organização leva
+     `Error 403: org_internal` do Google;
    - credencial "OAuth client ID" do tipo **Web application**;
    - Authorized redirect URI: `https://cumulus.dc.ufscar.br:8443/realms/convidados/broker/google/endpoint`.
 2. **Gravar no OpenBao.** O segredo vai pelo stdin:
    `bao kv put secret/iam/google client_id=<id> client_secret=-`.
 3. **Criar o IdP `google` no realm** com kcadm, na forma de `identityProviders[0]` do
    `schema-convidados.json`:
-   - `hostedDomain=estudante.ufscar.br` (o Keycloak confere o claim `hd`);
+   - `hostedDomain=estudante.ufscar.br,ufscar.br` (lista separada por vírgula; o Keycloak
+     confere o claim `hd` contra ela; o `guest-realm.yml` mantém o valor);
    - `firstBrokerLoginFlowAlias=convidados-first-broker-login`, que só cria a conta, sem
      vincular a contas existentes;
    - `trustEmail=true`;
@@ -248,8 +250,11 @@ em 03/12 (o `secret/iam/convidados-teste` pode sair do OpenBao). Para recriar o 
    `convidados-browser` (cookie ou *Identity Provider Redirector* pro `google`), deixa
    e-mail e username editáveis só pelo admin e tira o `manage-account` das default roles.
    O Keystone identifica o aluno pelo e-mail, então ele tem que ser sempre o do Google.
-5. **Testar** com uma conta `@estudante` e com uma conta Gmail pessoal (tem que ser
+5. **Testar** com uma conta `@estudante`, uma `@ufscar.br` e uma Gmail pessoal (tem que ser
    recusada).
+
+Pra mudar os domínios aceitos, trocar nos três lugares juntos: `convidados-mapping.json`
+(Keystone), `HOSTED_DOMAINS` do `guest-realm.py` e `hostedDomain` do `schema-convidados.json`.
 
 ## 6. Segurança: o que fica exposto
 

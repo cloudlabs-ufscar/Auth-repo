@@ -1,13 +1,13 @@
 # Política de limites dos convidados (evento público)
 
-> O que um aluno `@estudante.ufscar.br` pode usar no OpenStack, onde isso está escrito e como mudar.
+> O que um convidado (`@estudante.ufscar.br` ou `@ufscar.br`) pode usar no OpenStack, onde isso está escrito e como mudar.
 > Desenho geral do evento: [convidados-e-acesso-publico.md](convidados-e-acesso-publico.md).
 
 ## 1. Resumo
 
 | Limite | Valor hoje | Onde está | Quem aplica |
 |---|---|---|---|
-| Quem entra | e-mail termina em `@estudante.ufscar.br` | [`convidados-mapping.json`](../../scripts/configure-openstack/files/convidados-mapping.json) (regex) + `hostedDomain` do IdP Google no realm `convidados` | Keystone (mapping) e Keycloak |
+| Quem entra | e-mail `@estudante.ufscar.br` (alunos) ou `@ufscar.br` (professores e servidores) | [`convidados-mapping.json`](../../scripts/configure-openstack/files/convidados-mapping.json) (regex) + `hostedDomain` do IdP Google no realm `convidados` | Keystone (mapping) e Keycloak |
 | Projeto | 1 por aluno, nome = e-mail, domínio `convidados` | mapping (autoprovisiona com role `reader`) | Keystone |
 | VMs | 1 VM, 2 vCPU, 4 GB de RAM | [`guest-quota.json`](../../scripts/configure-openstack/files/guest-quota.json) → `compute` | `guest-reconciler` |
 | Disco | 1 volume de até 20 GB, só no tipo `ceph-rbd`; 0 snapshot, 0 backup | `guest-quota.json` → `volume`, `default_volume_type` | `guest-reconciler` |
@@ -65,7 +65,9 @@ com `kolla-ansible reconfigure --tags glance,horizon` a partir do `os-deploy-hel
 (idempotente).
 
 **Quem entra.** Trocar a regex em `convidados-mapping.json` e rodar `configure-openstack-oidc.yml`. O IdP Google também
-filtra por `hostedDomain`: mudar os dois juntos.
+filtra por `hostedDomain`: mudar junto o `HOSTED_DOMAINS` do `guest-realm.py` (e rodar `guest-realm.yml`) e o
+`schema-convidados.json`. Professor e aluno têm a mesma quota; pra diferenciar, o reconciler teria que escolher o JSON
+pelo domínio do e-mail.
 
 ## 4. O que mais dá pra limitar
 

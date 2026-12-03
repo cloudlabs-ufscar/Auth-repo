@@ -6,7 +6,9 @@ Roda no host do Keycloak (idp.maas), chamando o kcadm de dentro do container.
 Le o usuario e a senha do admin do `master` pelo stdin (uma linha cada), nunca
 pela linha de comando. Idempotente: rodar de novo nao muda nada.
 
-  1. IdP google com syncMode=FORCE: nome e e-mail voltam do Google a cada login.
+  1. IdP google com syncMode=FORCE (nome e e-mail voltam do Google a cada login)
+     e hostedDomain = HOSTED_DOMAINS (o Keycloak recusa conta de outro dominio
+     pelo claim `hd`; o mapping do Keystone confere de novo pelo e-mail).
   2. User profile: e-mail e username so o admin edita (o account console do
      aluno mostra, mas nao deixa trocar). O Keystone identifica o aluno pelo
      e-mail, entao ele tem que ser sempre o que o Google mandou.
@@ -26,6 +28,8 @@ import sys
 
 REALM = "convidados"
 IDP = "google"
+# Mesma lista do convidados-mapping.json e do schema-convidados.json.
+HOSTED_DOMAINS = "estudante.ufscar.br,ufscar.br"
 FLOW = "convidados-browser"
 FLOW_DESC = "Login so pelo Google: sessao existente ou redireciona direto, sem formulario de senha"
 REDIRECTOR_CFG = "convidados-google"
@@ -64,15 +68,18 @@ def logout():
                    check=False)
 
 
-def idp_force_sync():
+def idp_google():
     idp = kc("get", f"identity-provider/instances/{IDP}")
-    if idp["config"].get("syncMode") == "FORCE":
+    want = {"syncMode": "FORCE", "hostedDomain": HOSTED_DOMAINS}
+    diff = {k: v for k, v in want.items() if idp["config"].get(k) != v}
+    if not diff:
         return "ja estava"
     # O GET devolve o clientSecret mascarado; o Keycloak mantem o valor salvo
     # quando o PUT traz a mascara de volta.
-    idp["config"]["syncMode"] = "FORCE"
+    notes = [f"{k}: {idp['config'].get(k)} -> {v}" for k, v in diff.items()]
+    idp["config"].update(diff)
     kc("update", f"identity-provider/instances/{IDP}", "--no-merge", body=idp)
-    return "IMPORT -> FORCE"
+    return ", ".join(notes)
 
 
 def profile_admin_only():
@@ -154,7 +161,7 @@ def main():
     login(user, password)
     try:
         for name, step in (
-            ("idp google syncMode", idp_force_sync),
+            ("idp google", idp_google),
             ("user profile", profile_admin_only),
             ("default roles", drop_manage_account),
             ("browser flow", browser_flow),
