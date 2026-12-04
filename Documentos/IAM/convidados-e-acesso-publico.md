@@ -66,13 +66,13 @@ do host (4443 dentro do container) e usa o mesmo certificado do Keycloak.
 
 | Caminho | Vai para | Observação |
 |---|---|---|
-| `/v3/auth/OS-FEDERATION/websso/openid`, `/v3/auth/OS-FEDERATION/identity_providers/{keycloak,keycloak-convidados}/protocols/openid/websso` | Keystone `c4:5000` | só o WebSSO. O resto de `/v3` e `/v2.0` leva **403**, ou seja, a API do Keystone não fica pública. |
+| `/v3/auth/OS-FEDERATION/identity_providers/keycloak-convidados/protocols/openid/websso` | Keystone `c4:5000` | só o WebSSO dos convidados. O resto de `/v3` e `/v2.0` leva **403**, ou seja, a API do Keystone não fica pública. O WebSSO da equipe (`keycloak`) e o genérico (`websso/openid`) também levam 403 desde 03/12: equipe só pela VPN |
 | `/redirect_uri` | Keystone `c4:5000` | callback do `mod_auth_openidc` |
 | `/vnc_lite.html`, `/core/`, `/vendor/`, `/app/`, e websocket (`Upgrade: websocket` + `?token=`) | noVNC `c4:6080` | **passa mesmo com o evento fechado** (ver §6) |
 | `/evento` | redirect 302 | link curto do evento (QR code): leva direto ao login de convidado e grava o cookie `evento_fase` (ver §2.3) |
 | `/evento/aguarde` | página estática do próprio HAProxy | página de espera do 1º acesso (`haproxy-flags/evento-aguarde.html`) |
 | `/evento/admitir` | `guest-admit` `c4:8099` | gatilho do reconciler: só `POST`, só com sessão do Horizon, 5/min por sessão e 120/min por IP |
-| resto | Horizon `c4:80` | o `Location: http://eno3.c4.os:5000/...` que o Horizon manda vira `https://<nome>/...` |
+| resto | Horizon público `horizon-pub:80` (c4:80 de reserva) | o `Location: http://eno3.c4.os:5000/...` que o Horizon manda vira `https://<nome>/...` |
 
 Também no frontend público: **o POST de login do Horizon só passa com a escolha de SSO**
 (corpo urlencoded pequeno, um único `auth_type` de SSO, sem `password`); o resto leva 403. O
@@ -158,7 +158,7 @@ vira autoritativo e tiraria, a cada login, o `member` que o reconciler deu.
 |---|---|---|
 | Realm `convidados`: `bruteForceProtected`, sem cadastro, sessão máx. 10h, IdP Google com `hostedDomain` e `syncMode=FORCE`, first-broker-login só com `idp-create-user-if-unique`, browser flow `convidados-browser` (só Google), e-mail/username só o admin edita | Keycloak (idp.maas) | [`roles/deploy/files/schema-convidados.json`](../../scripts/ansible-iam/roles/deploy/files/schema-convidados.json) (só num banco novo) + [`guest-realm.yml`](../../scripts/configure-openstack/guest-realm.yml) (realm existente, idempotente) |
 | Client `openstack-convidados` (secret no OpenBao `secret/iam/openstack-convidados`) | Keycloak | idem, `${env.OPENSTACK_CONVIDADOS_CLIENT_SECRET}` |
-| `redirectUris` públicos no `openstack-auth` (equipe pelo caminho público; sem uso desde 03/12, o Horizon público só tem login de convidado) | Keycloak, realm cloudlabs | [`schema-keycloak.json`](../../scripts/ansible-iam/roles/deploy/files/schema-keycloak.json) |
+| `redirectUris` públicos no `openstack-auth` (equipe pelo caminho público; sem uso desde 03/12: o HAProxy barra o WebSSO da equipe no público. Podem sair do client) | Keycloak, realm cloudlabs | [`schema-keycloak.json`](../../scripts/ansible-iam/roles/deploy/files/schema-keycloak.json) |
 | Frontend 443, flag `haproxy-flags/evento.map` | HAProxy (idp.maas `/opt/iam`) | [`files/haproxy.cfg`](../../scripts/ansible-iam/roles/deploy/files/haproxy.cfg), [`docker-compose.yml.j2`](../../scripts/ansible-iam/roles/deploy/templates/docker-compose.yml.j2), [`copy-archives.yml`](../../scripts/ansible-iam/roles/deploy/tasks/copy-archives.yml) |
 | Domínio `convidados`, IdP `keycloak-convidados`, mapping `convidados_mapping`, protocolo `openid` | Keystone | [`configure-openstack-oidc.yml`](../../scripts/configure-openstack/configure-openstack-oidc.yml) §4 |
 | Metadata `.client/.conf/.provider` do issuer `…/realms/convidados` | c4 `/etc/kolla/keystone-httpd/federation/oidc/metadata` | idem |

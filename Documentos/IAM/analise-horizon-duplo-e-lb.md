@@ -58,7 +58,7 @@ README). Se a equipe de deploy topar override de config por host, dá pra trazer
 | Decisão | Ficou | Por quê |
 |---|---|---|
 | Virar o padrão do caminho público | **sim, 03/12** (`default_backend horizon_pub_back`) | testado antes atrás de um cookie (§5) |
-| Equipe pelo caminho público | **não**: no `cumulus` só aparece o login de convidado; equipe pela VPN (`eno3.c4.os`) | é o caminho que a equipe já usa; tira o login da equipe da internet |
+| Equipe pelo caminho público | **não**: no `cumulus` só aparece o login de convidado, e o HAProxy barra o WebSSO da equipe (`keycloak`) e o genérico no público (403); equipe pela VPN (`eno3.c4.os`) | é o caminho que a equipe já usa; tira o login da equipe da internet |
 | Onde fica a VM | host LXD da nimbus (o mesmo do idp, vault…) | ok pro tamanho atual; a nimbus já está com CPU sobrealocada |
 
 **Rollback:** `default_backend horizon_back` no `haproxy.cfg`, aplicar no lugar e HUP (ver o README).
