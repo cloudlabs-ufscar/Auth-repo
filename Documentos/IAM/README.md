@@ -67,7 +67,7 @@ A documentação está dividida em 5 módulos estruturados:
    * Login de convidado com conta `@estudante.ufscar.br` ou `@ufscar.br` (realm `convidados`), projeto próprio no domínio `convidados` e quota pequena (1 VM, 20 GB, sem IP público).
    * `guest-reconciler` (quota → rede `evento-net` → `member`) e `guest-event.yml` para abrir, fechar e encerrar evento.
    * Lista das mudanças feitas à mão no kolla, **a portar** para o `deploy-openstack-metal`.
-   * [Dois Horizons e load balancer](analise-horizon-duplo-e-lb.md): Horizon público só de convidados numa VM própria (`horizon-pub`, fora do c4 e do kolla), em teste atrás de um cookie.
+   * [Dois Horizons e load balancer](analise-horizon-duplo-e-lb.md): Horizon público só de convidados numa VM própria (`horizon-pub`, fora do c4 e do kolla), padrão do caminho público desde 03/12.
 
 ---
 

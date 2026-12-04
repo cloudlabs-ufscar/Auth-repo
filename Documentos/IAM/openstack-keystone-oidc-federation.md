@@ -500,11 +500,9 @@ Caso seja necessário rotacionar o segredo do OpenStack:
 
 ## 10. Acesso Remoto via Túnel SOCKS5 (Sem VPN)
 
-> Com o evento aberto, a equipe também entra pelo caminho público
-> (`https://cumulus.dc.ufscar.br/`, opção "Keycloak SSO"). Testado até a tela de login do
-> realm `cloudlabs`, com `redirect_uri` aceito. Ver
-> [convidados-e-acesso-publico.md](convidados-e-acesso-publico.md). Fora de evento, use a
-> VPN ou o túnel abaixo.
+> O caminho público (`https://cumulus.dc.ufscar.br/`) é só dos convidados desde 03/12: o Horizon de lá
+> ([`horizon-pub`](analise-horizon-duplo-e-lb.md)) não tem a opção "Keycloak SSO". A equipe usa a VPN
+> ou o túnel abaixo.
 
 Para operadores fora da rede local:
 

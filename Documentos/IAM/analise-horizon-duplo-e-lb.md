@@ -1,7 +1,8 @@
 # Dois Horizons e load balancer
 
 > Pergunta: dá pra ter um Horizon só pros convidados, separado do da equipe? E load balancer?
-> Resposta curta: **dá, e está montado** (PoC de 03/12/2026, [`scripts/horizon-publico`](../../scripts/horizon-publico/)).
+> Resposta curta: **dá, e está no ar**: montado e testado em 03/12/2026 ([`scripts/horizon-publico`](../../scripts/horizon-publico/)),
+> padrão do caminho público desde o mesmo dia.
 > LB: o HAProxy do idp.maas já faz esse papel. Mais réplicas de Horizon não resolvem o gargalo, que é o c4.
 
 ## 1. Como era
@@ -52,13 +53,15 @@ repo de outra equipe, e não teria config própria. Fora dele, a config fica no 
 `kolla-ansible`. O custo é o **drift**: em todo upgrade do kolla, trocar a imagem e comparar a config (passo no
 README). Se a equipe de deploy topar override de config por host, dá pra trazer pro kolla depois.
 
-## 3. O que falta decidir
+## 3. Decisões
 
-| Decisão | Opções | Recomendação |
+| Decisão | Ficou | Por quê |
 |---|---|---|
-| Virar o padrão do caminho público | hoje só com cookie de teste | virar antes do próximo evento |
-| Equipe pelo caminho público | com o `horizon-pub` como padrão, `cumulus` só tem o login de convidado | equipe pela VPN (`eno3.c4.os`), que já é o caminho dela |
+| Virar o padrão do caminho público | **sim, 03/12** (`default_backend horizon_pub_back`) | testado antes atrás de um cookie (§5) |
+| Equipe pelo caminho público | **não**: no `cumulus` só aparece o login de convidado; equipe pela VPN (`eno3.c4.os`) | é o caminho que a equipe já usa; tira o login da equipe da internet |
 | Onde fica a VM | host LXD da nimbus (o mesmo do idp, vault…) | ok pro tamanho atual; a nimbus já está com CPU sobrealocada |
+
+**Rollback:** `default_backend horizon_back` no `haproxy.cfg`, aplicar no lugar e HUP (ver o README).
 
 ## 4. Load balancer
 
@@ -77,7 +80,10 @@ README). Se a equipe de deploy topar override de config por host, dá pra trazer
 - **LB pros alunos (Octavia):** fora. Quota 0 e só o provider `ovn` ligado ([política de limites](politica-de-limites.md)).
 - **Futuro, não pré-requisito:** separar a borda (HAProxy) do Keycloak, que hoje dividem o idp.maas.
 
-## 5. Teste (03/12/2026, com o cookie de teste)
+## 5. Teste (03/12/2026)
+
+Primeiro atrás do cookie de teste `horizon_publico=1`; depois da troca do padrão, repetido sem cookie (login pelo
+`/evento`, painéis, seletor de projeto, `Host` forjado, POST com senha → 403 no HAProxy, VPN com as 3 opções de login).
 
 | Teste | Resultado |
 |---|---|
@@ -99,4 +105,5 @@ Dois problemas achados e corrigidos no caminho:
 - O login por senha (acima).
 
 Os dois Horizons usam o mesmo nome de cookie de sessão (`sessionid`) no mesmo domínio. Trocar de um pro outro
-(ligar ou desligar o cookie de teste) pede login de novo, que é silencioso com a sessão do Keycloak ainda ativa.
+(por exemplo, quando o HAProxy cai pro c4 de reserva) pede login de novo, que é silencioso com a sessão do Keycloak
+ainda ativa.

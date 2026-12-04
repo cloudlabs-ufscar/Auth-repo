@@ -71,7 +71,7 @@ Reinicie só o que o diagnóstico apontou (no 02/12 bastaram `placement_api`, `n
 - **Sem reboot automático** nos nós do kolla: desligar o reboot do unattended-upgrades/needrestart e fazer em janela.
   (Não foi a causa em 02/12, mas um reboot desses cai no mesmo problema.)
 
-## 2. Horizon com 500 depois de redeploy/reconfigure
+## 2. Horizon do c4 com 500 depois de redeploy/reconfigure
 
 Normalmente é o cache de CSS/JS comprimido velho.
 
@@ -110,6 +110,27 @@ sudo systemctl restart guest-admit                # gatilho da página de espera
 cat /var/lib/guest-reconciler/evento              # aberto | fechado
 ```
 
-## 5. VPN do notebook
+## 5. Horizon público (VM `horizon-pub`)
+
+O `cumulus` vai pra esta VM ([`scripts/horizon-publico`](../../scripts/horizon-publico/README.md)). Se ela cair, o
+HAProxy manda pro Horizon do c4 sozinho (health check a cada 10 s); o aluno só entra de novo pelo link.
+
+```bash
+ssh nimbus            # depois:
+ssh ubuntu@horizon-pub.maas
+cd /opt/horizon-publico
+sudo docker compose ps                     # healthy?
+sudo docker compose logs --since 10m horizon | grep -v 'GET /static' | tail -40
+sudo docker compose restart horizon        # ~30 s até o login responder
+sudo systemctl status memcached --no-pager # sessões (reiniciar = todo mundo entra de novo)
+```
+
+- **500 em toda página:** o traceback está no `docker compose logs`. Mudou config? Rodar de novo o `deploy.yml` (ele
+  recria o container; o `collectstatic`/`compress` roda sozinho quando a config muda).
+- **VM inteira fora:** no MAAS (`maas admin machines read hostname=horizon-pub`) ou no host LXD da nimbus. Enquanto
+  isso o c4 atende; não precisa mexer no HAProxy.
+- **Tirar a VM do ar de propósito:** `default_backend horizon_back` no `haproxy.cfg` (§3).
+
+## 6. VPN do notebook
 
 `sudo systemctl restart wg-quick-wg0` e `ping -c1 10.0.36.1`. Não usar o perfil `wg0` do NetworkManager.

@@ -63,9 +63,12 @@ novo e comparar o `_9998-kolla-settings.py` novo do c4 com [`files/_9998-publico
 No [`haproxy.cfg`](../ansible-iam/roles/deploy/files/haproxy.cfg), o backend `horizon_pub_back` aponta pra VM,
 com o Horizon do c4 de reserva (`backup`) se o health check da VM falhar.
 
-- **Teste (hoje):** só quem tem o cookie `horizon_publico=1` vai pra VM. No navegador, no `cumulus`:
-  `document.cookie = "horizon_publico=1; path=/; secure"`; pra voltar, `max-age=0`.
-- **Virar o padrão:** `default_backend horizon_pub_back` e tirar a linha do cookie.
+- **Hoje (desde 03/12):** `default_backend horizon_pub_back`: todo o caminho público vai pra VM. A equipe entra
+  pela VPN.
+- **Rollback:** `default_backend horizon_back` (o Horizon do c4 direto).
+- **Testar outra VM antes de trocar:** uma linha `use_backend <backend novo> if { req.cook(horizon_publico) -m str 1 }`
+  antes do `default_backend` e, no navegador, `document.cookie = "horizon_publico=1; path=/; secure"` (pra voltar,
+  `max-age=0`). Foi assim que esta VM foi testada.
 - **Aplicar:** no idp.maas, `haproxy -c` no arquivo novo, `sudo sh -c 'cat novo > /opt/iam/haproxy.cfg'` (no
   lugar: o arquivo é bind mount) e `sudo docker kill -s HUP haproxy`. Rollback: o mesmo com o arquivo anterior.
 
