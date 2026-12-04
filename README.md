@@ -6,14 +6,12 @@ Repositório central de **Infraestrutura como Código (IaC)**, automação Ansib
 
 ## 🏛️ Componentes da Stack
 
-* **Keycloak 25 (OIDC IdP):** Provedor de identidade centralizado para os clusters **Cirrus** (Incus) e **Stratus** (OpenStack).
-* **OpenFGA v1.5.5 (Fine-Grained Authorization):** PDP (Policy Decision Point) baseado no modelo ReBAC (Relationship-Based Access Control) do Google Zanzibar.
+* **Keycloak 25 (OIDC IdP):** Provedor de identidade centralizado para o cluster **Stratus** (OpenStack).
 * **OpenBao 2.1.0 HA (Raft Cluster):** Gestão centralizada de segredos dinâmicos e Root of Trust / PKI interna (`vault.maas`, `vault2.maas`, `vault3.maas`).
 * **HAProxy 2.8:** Proxy reverso com terminação TLS (certificados Let's Encrypt para `cumulus.dc.ufscar.br`).
-* **PostgreSQL:** Bancos de dados dedicados para o Keycloak e OpenFGA em containers isolados.
+* **PostgreSQL:** Banco de dados dedicado para o Keycloak em container isolado.
 * **Plugins SPI:**
   * [`keycloak-github-org-validator.jar`](scripts/ansible-iam/roles/deploy/files/keycloak-github-org-validator.jar): Validação estrita de associação à organização GitHub `cloudlabs-ufscar` no primeiro login com obrigatoriedade de senha local (`UPDATE_PASSWORD`).
-  * [`keycloak-openfga-event-publisher.jar`](scripts/ansible-iam/roles/deploy/files/keycloak-openfga-event-publisher.jar): Sincronização em tempo real de criação de usuários e atribuição de grupos para tuplas no OpenFGA.
 
 ---
 
@@ -28,7 +26,6 @@ Repositório central de **Infraestrutura como Código (IaC)**, automação Ansib
 │   ├── IAM/                        # Guias de arquitetura, manuais operacionais e postmortems
 │   │   ├── README.md               # Índice detalhado da documentação IAM
 │   │   ├── architecture-overview.md
-│   │   ├── keycloak-openfga-integration.md
 │   │   ├── openbao-secrets-management.md
 │   │   ├── github-federation-and-onboarding.md
 │   │   ├── fluxo-autenticacao.md   # Passo a passo técnico requisição por requisição
@@ -36,17 +33,13 @@ Repositório central de **Infraestrutura como Código (IaC)**, automação Ansib
 │   │   ├── github-oidc-openbao-flow.md   # Federação Zero-Trust GitHub OIDC + OpenBao
 │   │   ├── fluxo-github-oidc-openbao.html # Diagrama sequencial interativo OIDC + OpenBao
 │   │   ├── ansible-bootstrap-and-scaleout.md # Setup inicial (Day 0) e expansão de nós/racks (Day 2)
-│   │   ├── incus-auth-and-authorization.md   # Autenticação CLI vs Web UI & OpenFGA ReBAC
-│   │   ├── fluxo-incus-auth-fga.html         # Diagrama interativo de AuthN/AuthZ no Incus
-│   │   ├── plugin-keycloak-openfga-event-publisher.md # Plugin SPI de sincronização Keycloak -> OpenFGA
 │   │   ├── cicd-and-deployment.md
 │   │   └── troubleshooting-and-postmortems.md
 │   ├── Politicas/                  # Políticas internas de segurança, DNS, VPN e CA
 │   └── Discussoes/                 # Discussões técnicas e estudos de viabilidade anteriores
 └── scripts/
-    ├── ansible-iam/                # Playbooks e roles de deploy do Keycloak, OpenFGA e OpenBao
-    │   └── roles/deploy/files/     # Schemas JSON e plugins SPI (.jar)
-    └── ansible-lb/                 # Automação de proxy reverso e balanceamento
+    └── ansible-iam/                # Playbooks e roles de deploy do Keycloak e OpenBao
+        └── roles/deploy/files/     # Schemas JSON e plugins SPI (.jar)
 ```
 
 ---
@@ -57,16 +50,13 @@ Para detalhes aprofundados sobre arquitetura, fluxos e segurança, consulte:
 
 1. [**Índice Geral de IAM**](Documentos/IAM/README.md)
 2. [**Visão Geral da Arquitetura**](Documentos/IAM/architecture-overview.md)
-3. [**Autenticação e Autorização no Incus (CLI vs Web UI & OpenFGA ReBAC)**](Documentos/IAM/incus-auth-and-authorization.md)
-4. [**Plugin SPI Keycloak-OpenFGA Event Publisher**](Documentos/IAM/plugin-keycloak-openfga-event-publisher.md)
-5. [**Gestão de Segredos & PKI no OpenBao**](Documentos/IAM/openbao-secrets-management.md)
-6. [**Federação Zero-Trust: GitHub Actions OIDC + OpenBao**](Documentos/IAM/github-oidc-openbao-flow.md)
-7. [**Bootstrap Ansible (Day 0) e Expansão de Servidores / Racks (Day 2)**](Documentos/IAM/ansible-bootstrap-and-scaleout.md)
-8. [**Federação GitHub & Onboarding Híbrido**](Documentos/IAM/github-federation-and-onboarding.md)
-9. [**Diagrama Interativo do Fluxo de Autenticação (.html)**](Documentos/IAM/fluxo-autenticacao.html) *(abra diretamente no navegador)*
-10. [**Diagrama Interativo de AuthN/AuthZ Incus + FGA (.html)**](Documentos/IAM/fluxo-incus-auth-fga.html) *(abra diretamente no navegador)*
-11. [**Diagrama Interativo do Fluxo OIDC OpenBao (.html)**](Documentos/IAM/fluxo-github-oidc-openbao.html) *(abra diretamente no navegador)*
-12. [**Troubleshooting e Postmortems de Produção**](Documentos/IAM/troubleshooting-and-postmortems.md)
+3. [**Gestão de Segredos & PKI no OpenBao**](Documentos/IAM/openbao-secrets-management.md)
+4. [**Federação Zero-Trust: GitHub Actions OIDC + OpenBao**](Documentos/IAM/github-oidc-openbao-flow.md)
+5. [**Bootstrap Ansible (Day 0) e Expansão de Servidores / Racks (Day 2)**](Documentos/IAM/ansible-bootstrap-and-scaleout.md)
+6. [**Federação GitHub & Onboarding Híbrido**](Documentos/IAM/github-federation-and-onboarding.md)
+7. [**Diagrama Interativo do Fluxo de Autenticação (.html)**](Documentos/IAM/fluxo-autenticacao.html) *(abra diretamente no navegador)*
+8. [**Diagrama Interativo do Fluxo OIDC OpenBao (.html)**](Documentos/IAM/fluxo-github-oidc-openbao.html) *(abra diretamente no navegador)*
+9. [**Troubleshooting e Postmortems de Produção**](Documentos/IAM/troubleshooting-and-postmortems.md)
 
 ---
 

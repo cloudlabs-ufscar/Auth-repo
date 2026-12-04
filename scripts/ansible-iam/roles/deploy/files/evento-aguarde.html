@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Preparando seu projeto - CloudLabs UFSCar</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+         font-family: system-ui, sans-serif; background: #f4f6f8; color: #1d2733; }
+  main { max-width: 26rem; padding: 2rem; text-align: center; }
+  .spin { width: 3rem; height: 3rem; margin: 0 auto 1.5rem; border-radius: 50%;
+          border: .35rem solid #d4dce4; border-top-color: #1f6feb; animation: g 1s linear infinite; }
+  @keyframes g { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+  h1 { font-size: 1.3rem; margin: 0 0 .5rem; }
+  p { margin: .25rem 0; color: #4a5866; }
+  a { color: #1f6feb; }
+</style>
+</head>
+<body>
+<main>
+  <div class="spin" aria-hidden="true"></div>
+  <h1>Preparando seu projeto&hellip;</h1>
+  <p id="msg" role="status" aria-live="polite">Isso leva poucos segundos.</p>
+  <noscript><p>Sem JavaScript: espere 30 segundos e <a href="/evento">entre de novo</a>.</p></noscript>
+</main>
+<script>
+// 1o acesso pelo /evento: o projeto acabou de nascer so com leitura. Pede ao
+// guest-reconciler que admita agora (/evento/admitir) e refaz o login, que
+// e silencioso (Keycloak e Google ja tem sessao) e traz o token com member.
+// Se o gatilho falhar, espera o ciclo do timer (20 s) e segue do mesmo jeito.
+(function () {
+  var sso = "/v3/auth/OS-FEDERATION/identity_providers/keycloak-convidados/protocols/openid/websso?origin="
+          + encodeURIComponent(location.origin + "/auth/websso/");
+  var msg = document.getElementById("msg");
+  function seguir() { location.replace(sso); }
+  function esperar() {
+    var n = 25;
+    var t = setInterval(function () {
+      msg.textContent = "Quase la... (" + n + " s)";
+      if (--n < 0) { clearInterval(t); seguir(); }
+    }, 1000);
+  }
+  var ctl = window.AbortController ? new AbortController() : null;
+  var limite = setTimeout(function () { if (ctl) ctl.abort(); }, 20000);
+  fetch("/evento/admitir", { method: "POST", credentials: "same-origin", signal: ctl ? ctl.signal : undefined })
+    .then(function (r) { clearTimeout(limite); if (r.status === 204) seguir(); else esperar(); })
+    .catch(function () { clearTimeout(limite); esperar(); });
+})();
+</script>
+</body>
+</html>

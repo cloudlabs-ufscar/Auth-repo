@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Fluxos OpenStack Keystone: WebSSO, Federação OIDC & Gestão de Segredos</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-color: #0d1117;
+      --card-bg: #161b22;
+      --border-color: #30363d;
+      --text-main: #c9d1d9;
+      --text-bright: #f0f6fc;
+      --accent: #58a6ff;
+      --accent-green: #3fb950;
+      --accent-purple: #bc8cff;
+      --accent-gold: #f2cc60;
+    }
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: 'Inter', sans-serif;
+      margin: 0;
+      padding: 30px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .container {
+      max-width: 1250px;
+      width: 100%;
+    }
+    header {
+      margin-bottom: 24px;
+      text-align: center;
+    }
+    h1 {
+      color: var(--text-bright);
+      font-size: 28px;
+      margin-bottom: 8px;
+    }
+    p.subtitle {
+      color: #8b949e;
+      font-size: 16px;
+      margin: 0;
+    }
+    .card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+      margin-bottom: 30px;
+      overflow-x: auto;
+    }
+    .card-title {
+      color: var(--text-bright);
+      font-size: 20px;
+      font-weight: 600;
+      margin-top: 0;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .card-desc {
+      color: #8b949e;
+      font-size: 14px;
+      margin-top: 0;
+      margin-bottom: 20px;
+      line-height: 1.5;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 20px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .badge-blue { background: rgba(88, 166, 255, 0.2); color: var(--accent); border: 1px solid rgba(88, 166, 255, 0.4); }
+    .badge-green { background: rgba(63, 185, 80, 0.2); color: var(--accent-green); border: 1px solid rgba(63, 185, 80, 0.4); }
+    .badge-gold { background: rgba(242, 204, 96, 0.2); color: var(--accent-gold); border: 1px solid rgba(242, 204, 96, 0.4); }
+    .badge-purple { background: rgba(188, 140, 255, 0.2); color: var(--accent-purple); border: 1px solid rgba(188, 140, 255, 0.4); }
+    .mermaid {
+      display: flex;
+      justify-content: center;
+      background-color: #0d1117;
+      border-radius: 8px;
+      padding: 16px;
+      border: 1px solid #21262d;
+    }
+    .callout {
+      background: rgba(88, 166, 255, 0.1);
+      border-left: 4px solid var(--accent);
+      padding: 12px 16px;
+      border-radius: 0 8px 8px 0;
+      margin-top: 16px;
+      font-size: 13px;
+    }
+    .callout code {
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--accent-gold);
+      background: rgba(0,0,0,0.3);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    footer {
+      color: #6e7681;
+      font-size: 12px;
+      margin-top: 20px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <header>
+      <h1>CloudLabs: Federação OpenStack Keystone & Keycloak OIDC</h1>
+      <p class="subtitle">Arquitetura Zero-Trust, WebSSO no Horizon, Gestão de Segredos via OpenBao HA e Mapeamento de Papéis</p>
+    </header>
+
+    <!-- CARD 1: FLUXO WEBSSO HORIZON -->
+    <div class="card">
+      <h2 class="card-title">
+        <span>Fluxo de Login WebSSO no Horizon via Keycloak</span>
+        <span class="badge badge-blue">RFC 6749 / OIDC</span>
+      </h2>
+      <p class="card-desc">
+        Como o operador acessa o dashboard do OpenStack (Horizon), é redirecionado via Apache <code>mod_auth_openidc</code> para autenticar no Keycloak, e recebe uma sessão federada transparente no Keystone.
+      </p>
+      
+      <div class="mermaid">
+sequenceDiagram
+    autonumber
+    actor Operador as Operador (Navegador)
+    participant Horizon as Horizon Dashboard<br/>(eno3.c4.os:80)
+    participant Apache as Keystone Apache<br/>(mod_auth_openidc :5000)
+    participant Keycloak as Keycloak 26<br/>(cumulus:8443)
+    participant Keystone as Keystone uWSGI<br/>(127.0.0.1:5001)
+
+    Operador->>Horizon: Acessa http://eno3.c4.os/
+    Horizon-->>Operador: Exibe formulário com opção de login federado "Keycloak SSO"
+    Operador->>Horizon: Seleciona "Keycloak SSO" (POST /auth/websso/)
+    Horizon-->>Operador: HTTP 302 Redirect para http://eno3.c4.os:5000/v3/auth/OS-FEDERATION/websso/openid
+    Operador->>Apache: GET /v3/auth/OS-FEDERATION/websso/openid
+    Note over Apache: mod_auth_openidc intercepta.<br/>Não há cookie de sessão ativo.
+    Apache-->>Operador: HTTP 302 Redirect para https://cumulus.dc.ufscar.br:8443/realms/cloudlabs/protocol/openid-connect/auth
+    Operador->>Keycloak: GET Auth Request (client_id=openstack-auth, redirect_uri=http://eno3.c4.os:5000/redirect_uri)
+    Keycloak-->>Operador: Exibe página de autenticação (usuário/senha ou GitHub OAuth)
+    Operador->>Keycloak: Autentica credenciais válidas
+    Keycloak-->>Operador: form_post para o Apache com id_token (OIDCResponseType id_token)
+    Operador->>Apache: POST /redirect_uri (id_token, state)
+    Note over Apache: Valida assinatura do id_token via JWKS.<br/>Seta OIDC-preferred_username e OIDC-cloudlabs_role (só claims string)
+    Apache->>Keystone: uWSGI request com headers/env OIDC-*
+    Note over Keystone: Avalia keycloak_mapping (files/keycloak-mapping.json).<br/>personal-&lt;user&gt; com member; cloudlabs_role=manager entra no grupo cloudlabs-managers.
+    Keystone-->>Apache: Emite Token Federado Unscoped/Scoped
+    Apache-->>Horizon: Retorna token e estabelece sessão web
+    Horizon-->>Operador: Redireciona para o Dashboard autenticado (/project/)
+      </div>
+
+      <div class="callout">
+        <strong>Ponto de Atenção uWSGI:</strong> Ao contrário de servidores proxy reversos HTTP convencionais que passam cabeçalhos no formato <code>HTTP_OIDC_*</code>, o Apache com <code>mod_proxy_uwsgi</code> injeta as variáveis no dicionário de ambiente WSGI como <code>OIDC-*</code>. O arquivo <code>files/keycloak-mapping.json</code> usa <code>OIDC-preferred_username</code> e <code>OIDC-cloudlabs_role</code>. Claims multi-valorados como <code>groups</code> não chegaram ao Keystone nos testes, por isso a decisão de RBAC é uma claim string.
+      </div>
+    </div>
+
+    <!-- CARD 2: GESTÃO DE SEGREDOS -->
+    <div class="card">
+      <h2 class="card-title">
+        <span>Arquitetura de Segredos (Auth-repo + OpenBao)</span>
+        <span class="badge badge-green">Zero-Trust & Zero-Plaintext</span>
+      </h2>
+      <p class="card-desc">
+        Separação estrita de papéis: O repositório <code>deploy-openstack-metal</code> não contém nenhum segredo no Git. O segredo é originado no Keycloak, armazenado no OpenBao HA e distribuído exclusivamente em tempo de execução via Ansible.
+      </p>
+
+      <div class="mermaid">
+flowchart TD
+    subgraph SCM["Controle de Versão (GitHub)"]
+        AUTH_REPO["cloudlabs-ufscar/Auth-repo<br/>• schema-keycloak.json<br/>• configure-openstack-oidc.yml<br/>• Documentação IAM<br/>(Livre de Segredos)"]
+        METAL_REPO["cloudlabs-ufscar/deploy-openstack-metal<br/>• Kolla-Ansible globals.yml<br/>• Inventários e hardware<br/>(Sem arquivos .client comitados)"]
+    end
+
+    subgraph VAULT["Cofre Central de Segredos (OpenBao HA)"]
+        BAO["vault.maas:8200 (OpenBao HA)<br/>Path: secret/data/iam/openstack<br/>Payload: {client_id, client_secret}"]
+    end
+
+    subgraph DEPLOYER["Ambiente de Orquestração (os-deploy-helper / Nimbus)"]
+        PLAYBOOK["Playbook Ansible<br/>configure-openstack-oidc.yml"]
+        TOKEN["Token curto iam-reader<br/>($OPENBAO_TOKEN ou -e openbao_token)"]
+    end
+
+    subgraph CONTROLLER["Controlador OpenStack Bare-Metal (c4.os)"]
+        META_DIR["/etc/kolla/keystone-httpd/federation/oidc/metadata/<br/>• *.client (Permissão 0660 root:root)<br/>• *.conf (Permissão 0660 root:root)<br/>• *.provider (Permissão 0660 root:root)"]
+        HTTPD_CONTAINER["Container keystone_httpd<br/>(Apache + mod_auth_openidc)"]
+        KEYSTONE_CLI["Keystone Declarativo<br/>• grupo cloudlabs-managers (admin no projeto admin)<br/>• Identity Provider: keycloak<br/>• Mapping: keycloak_mapping<br/>• Protocol: openid"]
+    end
+
+    subgraph IDP["Identidade Central (idp.maas / Keycloak)"]
+        KEYCLOAK["Keycloak 26 (Realm: cloudlabs)<br/>Clients: openstack-auth, openstack-cli (público)<br/>Secret interpolado: ${env.OPENSTACK_CLIENT_SECRET}"]
+    end
+
+    TOKEN -->|Autentica| PLAYBOOK
+    PLAYBOOK -->|1. GET secret/data/iam/openstack| BAO
+    PLAYBOOK -->|2. GET .well-known/openid-configuration| KEYCLOAK
+    PLAYBOOK -->|3. Renderiza arquivos de metadados| META_DIR
+    PLAYBOOK -->|4. Aplica recursos via CLI| KEYSTONE_CLI
+    META_DIR -.->|Montado no volume| HTTPD_CONTAINER
+    AUTH_REPO -->|IaC Declarativo| PLAYBOOK
+    AUTH_REPO -->|Deploy Keycloak| KEYCLOAK
+      </div>
+
+      <div class="callout">
+        <strong>Permissões de Arquivos (.client):</strong> Os arquivos de credenciais no nó <code>c4</code> possuem permissões <code>0660</code> com dono <code>root:root</code>. Somente o usuário root e os processos autorizados têm acesso de leitura, impedindo vazamentos locais no servidor bare-metal.
+      </div>
+    </div>
+
+    <!-- CARD 3: MAPEAMENTO DE GRUPOS & RBAC -->
+    <div class="card">
+      <h2 class="card-title">
+        <span>Mapeamento de Grupos & RBAC Dinâmico no Keystone</span>
+        <span class="badge badge-purple">Regras Declarativas</span>
+      </h2>
+      <p class="card-desc">
+        Como os grupos atribuídos dinamicamente aos usuários no Keycloak são mapeados para papéis operacionais no Keystone sem necessidade de hardcodar usuários no repositório Git.
+      </p>
+
+      <div class="mermaid">
+flowchart LR
+    subgraph KEYCLOAK_GROUPS["Keycloak (Realm: cloudlabs)"]
+        GRP_MGR["/cloudlabs-managers<br/>atributo de grupo openstack_role=manager"]
+        GRP_OTHER["demais usuários<br/>(sem o atributo)"]
+    end
+
+    subgraph OIDC_MAPPER["Protocol Mapper (openstack-auth / openstack-cli)"]
+        MAPPER["cloudlabs_role<br/>oidc-usermodel-attribute-mapper<br/>atributo openstack_role → claim string cloudlabs_role"]
+    end
+
+    subgraph KEYSTONE_RULES["Keystone Mapping (files/keycloak-mapping.json)"]
+        RULE_1["Regra 1: todo usuário<br/>OIDC-preferred_username"]
+        RULE_2["Regra 2: OIDC-cloudlabs_role any_one_of [manager]"]
+    end
+
+    subgraph OS_ROLES["Keystone"]
+        ROLE_MEMBER["personal-&lt;user&gt;<br/>Role: member"]
+        ROLE_ADMIN["grupo cloudlabs-managers<br/>Role: admin no projeto admin"]
+    end
+
+    GRP_MGR --> MAPPER
+    GRP_OTHER --> MAPPER
+    MAPPER --> RULE_1
+    MAPPER -->|cloudlabs_role=manager| RULE_2
+    RULE_1 -->|Cria/atribui| ROLE_MEMBER
+    RULE_2 -->|Adiciona ao grupo| ROLE_ADMIN
+      </div>
+
+      <div class="callout">
+        <strong>Gestão Dinâmica de Usuários:</strong> A única decisão de acesso é quem está em <code>/cloudlabs-managers</code> no console do Keycloak. Tirar do grupo derruba o cloud admin no próximo login. Nunca dar <code>admin</code> em projeto para usuário comum: neste deployment, <code>admin</code> em qualquer projeto vale como cloud admin.
+      </div>
+    </div>
+
+    <footer>
+      Laboratório de Nuvem e Sistemas Distribuídos (CloudLabs) — Departamento de Computação — UFSCar &copy; 2026
+    </footer>
+  </div>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'dark',
+      themeVariables: {
+        darkMode: true,
+        background: '#0d1117',
+        primaryColor: '#1f6feb',
+        primaryTextColor: '#f0f6fc',
+        primaryBorderColor: '#388bfd',
+        lineColor: '#58a6ff',
+        secondaryColor: '#238636',
+        tertiaryColor: '#161b22'
+      }
+    });
+  </script>
+</body>
+</html>

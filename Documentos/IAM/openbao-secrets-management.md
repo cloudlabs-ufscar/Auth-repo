@@ -1,6 +1,6 @@
 # Gestão Centralizada de Segredos & PKI com OpenBao
 
-Este documento descreve a arquitetura, o modelo de implantação em Alta Disponibilidade (HA), a Autoridade de Certificação Interna (PKI Root CA), a integração dinâmica de segredos com o cluster Incus e a evolução para autenticação **Zero-Trust com OIDC** no ambiente de Identidade e Acesso (IAM) do **CloudLabs - UFSCar**.
+Este documento descreve a arquitetura, o modelo de implantação em Alta Disponibilidade (HA), a Autoridade de Certificação Interna (PKI Root CA) e a evolução para autenticação **Zero-Trust com OIDC** no ambiente de Identidade e Acesso (IAM) do **CloudLabs - UFSCar**.
 
 ---
 
@@ -9,7 +9,7 @@ Este documento descreve a arquitetura, o modelo de implantação em Alta Disponi
 O **OpenBao** é uma bifurcação (*fork*) comunitária de código aberto do HashiCorp Vault sob a égide da **Linux Foundation**, projetada para manter a governança 100% aberta e compatibilidade estrita com as APIs e ferramentas do ecossistema Vault.
 
 Na infraestrutura do laboratório, o OpenBao atua como o **Secret Management Provider** e a **Root of Trust (Raiz de Confiança)**, desempenhando quatro funções estratégicas:
-1. **Armazenamento Seguro de Segredos (KV-v2):** Tokens de autenticação de API, credenciais de banco e chaves sensíveis de serviços como OpenFGA e Keycloak.
+1. **Armazenamento Seguro de Segredos (KV-v2):** Tokens de autenticação de API, credenciais de banco e chaves sensíveis de serviços como Keycloak, GitHub OAuth e OpenStack.
 2. **Autoridade de Certificação Interna (PKI Secrets Engine):** Emissão da Root CA do laboratório (`CloudLabs Internal Root CA`) para gerenciar a cadeia de confiança e comunicação TLS/mTLS entre serviços internos sem dependência de autoridades externas.
 3. **Princípio do Menor Privilégio (*Least Privilege*):** Políticas ACL restritivas (`iam-reader`) e tokens de curta duração/escopo delimitado.
 4. **Provisionamento Dinâmico de Infraestrutura:** Integração com automações Ansible para injetar segredos dinamicamente nos nós gerenciados, eliminando credenciais em texto plano nos repositórios Git.
@@ -21,7 +21,7 @@ Na infraestrutura do laboratório, o OpenBao atua como o **Secret Management Pro
 O cluster do OpenBao foi provisionado na rede interna do MAAS com resolução de nomes totalmente gerenciada:
 
 - **Rede Privada:** VLAN `192.168.69.0/24` (domínio `.maas`).
-- **Resolução de Nomes:** Todos os nós da infraestrutura comunicam-se exclusivamente via nomes DNS `.maas` gerenciados pelo servidor DNS do MAAS (`vault.maas`, `vault2.maas`, `vault3.maas`, `idp.maas`, `inc1.maas`), eliminando o acoplamento a endereços IP estáticos.
+- **Resolução de Nomes:** Todos os nós da infraestrutura comunicam-se exclusivamente via nomes DNS `.maas` gerenciados pelo servidor DNS do MAAS (`vault.maas`, `vault2.maas`, `vault3.maas`, `idp.maas`), eliminando o acoplamento a endereços IP estáticos.
 - **Segurança da Rede:** A rede `.69` não possui rota de saída para a internet (`gateway_ip: null` no MAAS e sem NAT WAN no Nimbus). Isso impede exposição do cofre à rede externa ou ataques direcionados de fora.
 
 ### Padrão de Implantação Air-Gapped (via Nimbus Bastion)
@@ -105,14 +105,13 @@ Para unificar a segurança criptográfica interna e permitir comunicação HTTPS
    - **Validade:** 29 de Setembro de 2026 até 25 de Setembro de 2041.
    - **Certificado Público:** Exportado para `files/cloudlabs-ca.crt`.
 3. **Distribuição Automatizada:**
-   - O Ansible instala o certificado público em `/usr/local/share/ca-certificates/cloudlabs-ca.crt` em todos os nós da infraestrutura (`idp.maas`, `inc1-cirrus`, `inc2-cirrus`, `inc3-cirrus`).
+   - O Ansible instala o certificado público em `/usr/local/share/ca-certificates/cloudlabs-ca.crt` em todos os nós da infraestrutura (hoje, o `idp.maas`).
    - A trust store do sistema operacional é atualizada via `update-ca-certificates`.
 
 > **Estado verificado em 2026-11-05.** A CA existe de fato: issuer `50bbc6e4…`, `CA:TRUE`,
 > `notBefore 2026-09-29`, `notAfter 2041-09-25`, `max_lease_ttl 131400h`. A distribuição
-> também existe, mas mora no repositório **`ansible-scripts`**
-> (`configure-incus/configure-incus.yml`), não neste: ele copia o `.crt` e roda
-> `update-ca-certificates` nos nós Incus; o `idp.maas` também tem o arquivo instalado.
+> também existia no repositório **`ansible-scripts`** (`configure-incus/configure-incus.yml`,
+> para os nós Incus, que foram desativados); o `idp.maas` tem o arquivo instalado.
 > O que **não** existe: `pki/roles` (nenhum molde de emissão) e, portanto, nenhum
 > certificado de serviço emitido — `pki/certs` só lista a própria CA. Hoje a CA é apenas
 > *trust anchor*; criar os roles é pré-requisito para usar TLS interno (ex.: listener do
@@ -121,13 +120,7 @@ Para unificar a segurança criptográfica interna e permitir comunicação HTTPS
 
 ---
 
-## 6. 🔐 Gestão de Segredos do OpenFGA & Menor Privilégio
-
-As credenciais necessárias para o cluster Incus interagir com o OpenFGA foram centralizadas no OpenBao:
-
-### Segredos Armazenados (`secret/data/iam/openfga`):
-- `api_token`: Token de autenticação da API do OpenFGA.
-- `store_id`: ID do Store configurado no OpenFGA (`01KY7TAWJYJ5KR48TK19E1CT99`).
+## 6. 🔐 Menor Privilégio
 
 ### Política de Acesso Restrito (`iam-reader`):
 ```hcl
@@ -146,8 +139,6 @@ Uma dúvida frequente de governança é: **quais senhas são geradas aleatoriame
 | Segredo | Caminho no OpenBao | Natureza | Comportamento na Inicialização |
 | :--- | :--- | :--- | :--- |
 | **`keycloak_db_password`** | `secret/data/iam/database` | **100% Dinâmica / Aleatória** (32 caracteres alfanuméricos) | Comunicação Máquina-para-Máquina (M2M). Nenhum ser humano precisa memorizar. Gerada no bootstrap e reutilizada. |
-| **`openfga_db_password`** | `secret/data/iam/database` | **100% Dinâmica / Aleatória** (32 caracteres alfanuméricos) | M2M entre o serviço OpenFGA e seu PostgreSQL isolado. |
-| **`api_token` / `preshared_key`**| `secret/data/iam/openfga` | **100% Dinâmica / Aleatória** (token de serviço) | Utilizado pelo Incus e pelo plugin SPI para autenticar na API `:8080` do OpenFGA. |
 | **`admin_password`** | `secret/data/iam/keycloak` | **Controlada pela Equipe** (Master Admin) | Acesso humano ao console administrativo (`/admin`). Gravada no OpenBao como cofre central, mas mantida fixa para facilitar operação e resgate de emergência. |
 | **`client_id` / `client_secret`** | `secret/data/iam/github` | **Emitida pelo GitHub OAuth** | Gerada externamente no portal de desenvolvedores do GitHub (`cloudlabs-ufscar`). Armazenada no OpenBao para nunca vazar no Git. |
 
@@ -185,13 +176,9 @@ Se o servidor `idp.maas` for destruído e recriado do zero, o Ansible recupera o
 
 ---
 
-## 7. ⚙️ Integração Dinâmica com o Cluster Incus (`configure-incus.yml`)
+## 7. Integração com o Cluster Incus (removida)
 
-O playbook de configuração do Incus (`configure-incus/configure-incus.yml`) consulta o OpenBao dinamicamente via `http://vault.maas:8200` em tempo de execução:
-
-1. **Pre-tasks:** Lê o token de serviço, consulta `GET http://vault.maas:8200/v1/secret/data/iam/openfga` e distribui a Root CA.
-2. **Configuração:** Aplica `authorization.openfga.api.token` e `authorization.openfga.store.id` dinamicamente no Incus.
-3. **Idempotência & Rotação:** Testado em produção com sucesso (idempotência confirmada com `changed=0`, e rotação dinâmica validada com reload automático do daemon do Incus).
+O cluster Incus (Cirrus) e o OpenFGA foram desativados em 2026-11. O segredo `secret/iam/openfga` e as chaves `postgres_openfga_*` em `secret/iam/database` não são mais lidos por nenhum playbook. A descrição antiga está no commit `17a36fa`.
 
 ---
 
@@ -222,7 +209,7 @@ flowchart TD
         NIMBUS -->|2. JWT OIDC| BAO1[vault.maas :8200]
         BAO1 -->|3. Valida JWKS via Proxy| PROXY1[idp.maas Tinyproxy :8888]
         PROXY1 -->|4. Internet| GH1[GitHub JWKS]
-        NIMBUS -->|5. Executa Playbooks| TARGETS1[idp.maas / inc1-3.maas]
+        NIMBUS -->|5. Executa Playbooks| TARGETS1[idp.maas]
     end
 
     subgraph Opcao_B["Opção B: Deploy Direto no idp.maas (Evolução sem Bastion)"]
@@ -230,7 +217,7 @@ flowchart TD
         IDP2 -->|2. JWT OIDC via rede interna .maas| BAO2[vault.maas :8200]
         BAO2 -->|3. Valida JWKS via Proxy local| PROXY2[idp.maas Tinyproxy :8888]
         PROXY2 -->|4. Internet| GH2[GitHub JWKS]
-        IDP2 -->|5. Executa deploy local e Incus| TARGETS2[Stack Local + Incus Cluster]
+        IDP2 -->|5. Executa deploy local| TARGETS2[Stack Local]
     end
 ```
 
@@ -274,10 +261,10 @@ sudo bash -c 'BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=$(cat /var/lib/openbao/da
   bao token create -policy=iam-reader -ttl=1h -field=token'
 
 # Com esse TOK (de qualquer host que alcance o cofre):
-curl -s -H "X-Vault-Token: $TOK" http://vault.maas:8200/v1/secret/data/iam/openfga | jq .data.data
+curl -s -H "X-Vault-Token: $TOK" http://vault.maas:8200/v1/secret/data/iam/keycloak | jq .data.data
 
 # Atualizar segredo (requer token com permissão de escrita)
-bao kv put secret/iam/openfga api_token="novo-token" store_id="01KY7TAWJYJ5KR48TK19E1CT99"
+bao kv patch secret/iam/github client_secret="novo-secret"
 ```
 
 > `renew-cert.sh` continua usando o AppRole **`idp-cert-backup`**
@@ -311,12 +298,6 @@ audit "file" "default" {
 # Conferir device e arquivo
 BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=$(sudo cat /var/lib/openbao/data/root.token) bao audit list
 sudo tail -1 /var/log/openbao/audit.log | jq -r '.request.path'
-```
-
-### Executar Playbook de Sincronização do Incus
-```bash
-cd /home/nicolas/ansible-scripts
-SSH_AUTH_SOCK=/tmp/ssh-agent-nicolas2.sock ansible-playbook -i hosts.yml configure-incus/configure-incus.yml
 ```
 
 ### Autenticar via JWT / GitHub Actions OIDC (Zero-Trust)

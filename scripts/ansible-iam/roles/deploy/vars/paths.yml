@@ -2,10 +2,13 @@
 # Paths dos arquivos de configuração do deploy
 deploy_dir: "/opt/iam"
 keycloak_schema_path: "{{ deploy_dir }}/schema-keycloak.json"
+# Realm dos convidados de evento (Documentos/IAM/convidados-e-acesso-publico.md)
+keycloak_convidados_schema_path: "{{ deploy_dir }}/schema-convidados.json"
 haproxy_cfg_path: "{{ deploy_dir }}/haproxy.cfg"
+# Liga/desliga do OpenStack publico (evento.map); quem mexe e o guest-event.yml
+haproxy_flags_dir: "{{ deploy_dir }}/haproxy-flags"
 docker_compose_path: "{{ deploy_dir }}/docker-compose.yml"
 renew_cert_script_path: "{{ deploy_dir }}/renew-cert.sh"
-plugin_keycloak_path: "{{ deploy_dir }}/keycloak-openfga-event-publisher.jar"
 plugin_github_validator_path: "{{ deploy_dir }}/keycloak-github-org-validator.jar"
 
 # Paths dos certificados tls para o haproxy

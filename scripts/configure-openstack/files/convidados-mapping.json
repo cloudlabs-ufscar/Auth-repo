@@ -1,0 +1,36 @@
+[
+  {
+    "local": [
+      {
+        "user": {
+          "name": "{0}"
+        }
+      },
+      {
+        "projects": [
+          {
+            "name": "{0}",
+            "roles": [
+              {
+                "name": "reader"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "remote": [
+      {
+        "type": "OIDC-email"
+      },
+      {
+        "type": "OIDC-email",
+        "any_one_of": [
+          "^[^@]+@estudante\\.ufscar\\.br$",
+          "^[^@]+@ufscar\\.br$"
+        ],
+        "regex": true
+      }
+    ]
+  }
+]
