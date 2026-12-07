@@ -1,0 +1,11 @@
+# Segredos e artefatos locais: este repositório é público.
+*.client
+*.pem
+*.key
+*.keytab
+.env
+*.retry
+__pycache__/
+*.pyc
+*.swp
+target/

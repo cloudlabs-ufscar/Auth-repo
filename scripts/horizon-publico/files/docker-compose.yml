@@ -1,0 +1,25 @@
+# Horizon publico dos convidados. Instalado em /opt/horizon-publico pelo deploy.yml.
+# A imagem e a mesma do kolla do c4 (vem de la por docker save/load); a config
+# e a desta pasta, entregue pelo mecanismo do proprio kolla (config.json).
+services:
+  horizon:
+    image: ${HORIZON_IMAGE:?defina HORIZON_IMAGE no .env}
+    container_name: horizon
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      KOLLA_CONFIG_STRATEGY: COPY_ALWAYS
+      KOLLA_SERVICE_NAME: horizon
+      # Paineis de Magnum, Octavia e CloudKitty fora: o convidado nao tem quota
+      # pra eles (no Horizon da VPN continuam).
+      ENABLE_MAGNUM: "no"
+      ENABLE_OCTAVIA: "no"
+      ENABLE_CLOUDKITTY: "no"
+    volumes:
+      - ./config:/var/lib/kolla/config_files:ro
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck_curl http://127.0.0.1:80/auth/login/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 600s

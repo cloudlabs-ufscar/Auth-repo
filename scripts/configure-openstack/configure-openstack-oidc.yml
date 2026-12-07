@@ -1,0 +1,513 @@
+---
+- name: Configure OpenStack Keystone OIDC Federation via OpenBao and Keycloak
+  hosts: "{{ target_hosts }}"
+  become: true
+  # Sem fatos: a checagem do token roda antes de qualquer conexão com o alvo.
+  gather_facts: false
+  vars:
+    openbao_url: "http://vault.maas:8200"
+    keycloak_realm_url: "https://cumulus.dc.ufscar.br:8443/realms/cloudlabs"
+    # Convidados de evento (Documentos/IAM/convidados-e-acesso-publico.md)
+    keycloak_convidados_realm_url: "https://cumulus.dc.ufscar.br:8443/realms/convidados"
+    # .conf do issuer convidados. Com o login Google ligado, pular a tela do Keycloak:
+    #   convidados_oidc_conf: '{"auth_request_params": "kc_idp_hint=google"}'
+    convidados_oidc_conf: "{}"
+    # Prefixos dos nomes de arquivo que o mod_auth_openidc procura
+    # (Documentos/IAM/openstack-keystone-oidc-federation.md §7)
+    oidc_name_prefixes:
+      - "cumulus.dc.ufscar.br%3A8443%2Frealms%2F"
+      - "cumulus.dc.ufscar.br:8443%2Frealms%2F"
+      - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2F"
+    metadata_dir: "/etc/kolla/keystone-httpd/federation/oidc/metadata"
+    openrc_path: "/etc/kolla/admin-openrc.sh"
+    # guest-admit (gatilho da pagina de espera do /evento): IP interno do c4 e
+    # IPs que podem chamar (como o c4 enxerga o HAProxy do idp.maas, atras do NAT
+    # da nimbus). Chamar o gatilho so adianta o reconciler.
+    guest_admit_bind: "192.168.200.254"
+    guest_admit_allow: "192.168.200.1"
+    os_openstack: "{{ lookup('env', 'HOME') }}/kolla-venv/bin/openstack"
+    # Entrada obrigatoria: -e openbao_token=<token> (extra vars vencem) ou
+    # OPENBAO_TOKEN no ambiente. Sem nenhum dos dois, o play falha no assert.
+    openbao_token: "{{ lookup('env', 'OPENBAO_TOKEN') }}"
+
+  pre_tasks:
+    # O token NÃO vem mais de arquivo em disco. O `files/openbao-token` antigo foi
+    # revogado (junto com o AppRole idp-deploy) em 2026-11-06. Passe um token curto:
+    #   bao token create -policy=iam-reader -ttl=1h -field=token   (no nó líder)
+    #   OPENBAO_TOKEN=<token> ansible-playbook ...   ou   -e openbao_token=<token>
+    - name: Fail if OpenBao token is missing
+      ansible.builtin.assert:
+        that:
+          - openbao_token | length > 0
+        fail_msg: >-
+          Token do OpenBao ausente. Gere um token curto no no lider do cofre
+          (bao token create -policy=iam-reader -ttl=1h -field=token) e passe por
+          OPENBAO_TOKEN=... ou -e openbao_token=... . Nao ha mais fallback para
+          arquivo em disco (files/openbao-token foi revogado em 2026-11-06).
+      run_once: true
+
+    - name: Validate the OpenBao token before touching anything
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/auth/token/lookup-self"
+        method: GET
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: [200, 403]
+        return_content: true
+      register: _openbao_self
+      no_log: true
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Fail when the OpenBao token is expired or revoked
+      ansible.builtin.fail:
+        msg: >-
+          Token do OpenBao invalido/expirado (HTTP {{ _openbao_self.status }}).
+          Gere outro no no lider: bao token create -policy=iam-reader -ttl=1h -field=token
+      when: _openbao_self.status | int != 200
+      run_once: true
+
+    - name: Fetch OpenStack OIDC credentials from OpenBao KV-v2
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/secret/data/iam/openstack"
+        method: GET
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: 200
+        return_content: true
+      register: openbao_os_response
+      no_log: true
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch Keycloak OIDC Well-Known Discovery Configuration
+      ansible.builtin.uri:
+        url: "{{ keycloak_realm_url }}/.well-known/openid-configuration"
+        method: GET
+        validate_certs: true
+        status_code: 200
+        return_content: true
+      register: keycloak_oidc_discovery
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch OpenStack guests (convidados) OIDC client from OpenBao KV-v2
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/secret/data/iam/openstack-convidados"
+        method: GET
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: 200
+        return_content: true
+      register: openbao_osc_response
+      no_log: true
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch Keycloak convidados realm discovery
+      ansible.builtin.uri:
+        url: "{{ keycloak_convidados_realm_url }}/.well-known/openid-configuration"
+        method: GET
+        validate_certs: true
+        status_code: 200
+        return_content: true
+      register: keycloak_convidados_discovery
+      check_mode: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Set OIDC fact values
+      ansible.builtin.set_fact:
+        openstack_client_id: "{{ openbao_os_response.json.data.data.client_id }}"
+        openstack_client_secret: "{{ openbao_os_response.json.data.data.client_secret }}"
+        keycloak_provider_json: "{{ keycloak_oidc_discovery.content }}"
+        openstack_convidados_client_id: "{{ openbao_osc_response.json.data.data.client_id }}"
+        openstack_convidados_client_secret: "{{ openbao_osc_response.json.data.data.client_secret }}"
+        keycloak_convidados_provider_json: "{{ keycloak_convidados_discovery.content }}"
+      no_log: true
+
+  tasks:
+    # 1. Garantir diretório de metadados do Apache mod_auth_openidc no nó c4
+    - name: Ensure Keystone mod_auth_openidc metadata directory exists
+      ansible.builtin.file:
+        path: "{{ metadata_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0770"
+
+    # 2. Renderizar arquivos de metadados para mod_auth_openidc no c4
+    - name: Deploy mod_auth_openidc .client files
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}"
+        content: "{{ {'client_id': openstack_client_id, 'client_secret': openstack_client_secret} | to_json }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop:
+        - "cumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.client"
+        - "cumulus.dc.ufscar.br:8443%2Frealms%2Fcloudlabs.client"
+        - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.client"
+      notify: Reload Keystone Apache
+
+    - name: Deploy mod_auth_openidc .conf files
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}"
+        content: "{}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop:
+        - "cumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.conf"
+        - "cumulus.dc.ufscar.br:8443%2Frealms%2Fcloudlabs.conf"
+        - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.conf"
+      notify: Reload Keystone Apache
+
+    - name: Deploy mod_auth_openidc .provider files
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}"
+        content: "{{ keycloak_provider_json }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop:
+        - "cumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.provider"
+        - "cumulus.dc.ufscar.br:8443%2Frealms%2Fcloudlabs.provider"
+        - "https%3A%2F%2Fcumulus.dc.ufscar.br%3A8443%2Frealms%2Fcloudlabs.provider"
+      notify: Reload Keystone Apache
+
+    # 3. Configurar regras declarativas de Federação no Keystone via OpenStack CLI
+    # As regras vivem em files/keycloak-mapping.json; nada de JSON inline no YAML.
+    - name: Deploy Keystone mapping-rules definition
+      ansible.builtin.copy:
+        src: files/keycloak-mapping.json
+        dest: /tmp/keystone-keycloak-mapping.json
+        mode: "0644"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure cloudlabs-managers group exists in Keystone
+      ansible.builtin.shell: |
+        source {{ openrc_path }}
+        if ! {{ os_openstack }} group show cloudlabs-managers -f value -c id >/dev/null 2>&1; then
+          {{ os_openstack }} group create cloudlabs-managers --domain default
+        fi
+      args:
+        executable: /bin/bash
+      register: _grp_res
+      changed_when: "'Created a new group' in _grp_res.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Grant cloud admin (system all) to the cloudlabs-managers group
+      ansible.builtin.shell: |
+        source {{ openrc_path }}
+        if {{ os_openstack }} role assignment list \
+             --group cloudlabs-managers --system all --names -f value \
+             | grep -qx admin; then
+          echo unchanged
+        else
+          {{ os_openstack }} role add --group cloudlabs-managers --system all admin
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: _grp_role_res
+      changed_when: _grp_role_res.stdout | trim == 'changed'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # Role em `system all` nao entra em token project-scoped, e usuario federado
+    # nao consegue token system-scoped (HTTP 500). O admin que vale na pratica
+    # para os managers e o do projeto `admin`.
+    - name: Grant admin on the admin project to the cloudlabs-managers group
+      ansible.builtin.shell: |
+        source {{ openrc_path }}
+        if {{ os_openstack }} role assignment list \
+             --group cloudlabs-managers --project admin --names -f value -c Role \
+             | grep -qx admin; then
+          echo unchanged
+        else
+          {{ os_openstack }} role add --group cloudlabs-managers --project admin admin
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: _grp_proj_res
+      changed_when: _grp_proj_res.stdout | trim == 'changed'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure Keycloak Identity Provider exists in Keystone
+      ansible.builtin.shell: |
+        source {{ openrc_path }} && {{ os_openstack }} identity provider show keycloak -f value -c id || \
+        {{ os_openstack }} identity provider create keycloak --remote-id "{{ keycloak_realm_url }}"
+      args:
+        executable: /bin/bash
+      register: _idp_res
+      changed_when: "'Created a new identity provider' in _idp_res.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure Keycloak Mapping matches files/keycloak-mapping.json
+      ansible.builtin.shell: |
+        set -euo pipefail
+        source {{ openrc_path }}
+        desired=$(python3 -c 'import json; print(json.dumps(json.load(open("/tmp/keystone-keycloak-mapping.json")), sort_keys=True))')
+        if ! {{ os_openstack }} mapping show keycloak_mapping -f json >/dev/null 2>&1; then
+          {{ os_openstack }} mapping create keycloak_mapping --rules /tmp/keystone-keycloak-mapping.json
+          echo changed
+          exit 0
+        fi
+        current_json=$({{ os_openstack }} mapping show keycloak_mapping -f json)
+        schema=$(printf '%s' "$current_json" \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)["schema_version"])')
+        current=$(printf '%s' "$current_json" \
+          | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["rules"], sort_keys=True))')
+        if [ "$current" != "$desired" ]; then
+          # --schema-version e obrigatorio aqui: `mapping set` sem ele manda
+          # schema_version=null e o backend aplica
+          # attribute_mapping_default_schema_version (1.0), REBAIXANDO um
+          # mapping que esteja em 3.0. Passamos a versao atual para preservar
+          # a escolha feita fora do playbook (ver doc §6.6).
+          {{ os_openstack }} mapping set keycloak_mapping \
+            --rules /tmp/keystone-keycloak-mapping.json \
+            --schema-version "$schema"
+          echo changed
+        else
+          echo unchanged
+        fi
+      args:
+        executable: /bin/bash
+      register: _map_res
+      changed_when: _map_res.stdout | trim == 'changed'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Ensure Keycloak Federation Protocol openid exists in Keystone
+      ansible.builtin.shell: |
+        source {{ openrc_path }} && {{ os_openstack }} federation protocol show openid --identity-provider keycloak -f value -c id || \
+        {{ os_openstack }} federation protocol create openid --identity-provider keycloak --mapping keycloak_mapping
+      args:
+        executable: /bin/bash
+      register: _proto_res
+      changed_when: "'Created a new federation protocol' in _proto_res.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # 4. Convidados de evento: realm `convidados` -> IdP `keycloak-convidados`,
+    #    dominio `convidados`, rede `evento-net` e o guest-reconciler (timer no c4).
+    #    Desenho e runbook: Documentos/IAM/convidados-e-acesso-publico.md
+    #    O httpd-keystone.conf (bloco <LocationMatch> do IdP novo, OIDCRedirectURI
+    #    relativo, OIDCXForwardedHeaders) e config do kolla: ver a secao "a portar".
+    - name: Deploy mod_auth_openidc .client files (convidados)
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}convidados.client"
+        content: "{{ {'client_id': openstack_convidados_client_id, 'client_secret': openstack_convidados_client_secret} | to_json }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop: "{{ oidc_name_prefixes }}"
+      no_log: true
+      notify: Reload Keystone Apache
+
+    - name: Deploy mod_auth_openidc .conf files (convidados)
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}convidados.conf"
+        content: "{{ convidados_oidc_conf }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop: "{{ oidc_name_prefixes }}"
+      notify: Reload Keystone Apache
+
+    - name: Deploy mod_auth_openidc .provider files (convidados)
+      ansible.builtin.copy:
+        dest: "{{ metadata_dir }}/{{ item }}convidados.provider"
+        content: "{{ keycloak_convidados_provider_json }}\n"
+        owner: root
+        group: root
+        mode: "0660"
+      loop: "{{ oidc_name_prefixes }}"
+      notify: Reload Keystone Apache
+
+    - name: Deploy guests mapping-rules definition
+      ansible.builtin.copy:
+        src: files/convidados-mapping.json
+        dest: /tmp/keystone-convidados-mapping.json
+        mode: "0644"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # schema 1.0 FIXO de proposito: em 1.0 o login so ACRESCENTA o `reader`; em
+    # 3.0 o mapping vira autoritativo e tiraria o `member` que o guest-reconciler da.
+    - name: Ensure guests domain, IdP, mapping and protocol in Keystone
+      ansible.builtin.shell: |
+        set -euo pipefail
+        source {{ openrc_path }}
+        os={{ os_openstack }}
+        changed=no
+        if ! $os domain show convidados -f value -c id >/dev/null 2>&1; then
+          $os domain create convidados --description "Convidados de eventos (realm Keycloak convidados)" >/dev/null
+          changed=yes
+        fi
+        desired=$(python3 -c 'import json; print(json.dumps(json.load(open("/tmp/keystone-convidados-mapping.json")), sort_keys=True))')
+        if ! $os mapping show convidados_mapping -f json >/dev/null 2>&1; then
+          $os mapping create convidados_mapping --rules /tmp/keystone-convidados-mapping.json --schema-version 1.0 >/dev/null
+          changed=yes
+        else
+          cur=$($os mapping show convidados_mapping -f json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["schema_version"], json.dumps(d["rules"], sort_keys=True))')
+          if [ "$cur" != "1.0 $desired" ]; then
+            $os mapping set convidados_mapping --rules /tmp/keystone-convidados-mapping.json --schema-version 1.0
+            changed=yes
+          fi
+        fi
+        if ! $os identity provider show keycloak-convidados -f value -c id >/dev/null 2>&1; then
+          $os identity provider create keycloak-convidados --remote-id "{{ keycloak_convidados_realm_url }}" \
+            --domain convidados --description "Keycloak realm convidados (Google @estudante.ufscar.br e @ufscar.br)" >/dev/null
+          changed=yes
+        fi
+        if ! $os federation protocol show openid --identity-provider keycloak-convidados -f value -c id >/dev/null 2>&1; then
+          $os federation protocol create openid --identity-provider keycloak-convidados --mapping convidados_mapping >/dev/null
+          changed=yes
+        fi
+        echo $changed
+      args:
+        executable: /bin/bash
+      register: _guest_ks
+      changed_when: _guest_ks.stdout | trim == 'yes'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # Rede dos convidados: do projeto admin, compartilhada por RBAC com cada
+    # projeto admitido (o guest-reconciler cria o RBAC; cada um conta na quota
+    # rbac_policies do projeto admin, daí o 1000).
+    - name: Ensure evento-net, its subnet and router
+      ansible.builtin.shell: |
+        set -euo pipefail
+        source {{ openrc_path }}
+        os={{ os_openstack }}
+        changed=no
+        adm=$($os project show admin -f value -c id)
+        if [ "$($os quota show $adm -f json | python3 -c 'import json,sys; print(next(x["Limit"] for x in json.load(sys.stdin) if x["Resource"]=="rbac_policies"))')" -lt 1000 ]; then
+          $os quota set --rbac-policies 1000 $adm; changed=yes
+        fi
+        if ! $os network show evento-net -f value -c id >/dev/null 2>&1; then
+          $os network create evento-net --project $adm \
+            --description "Rede dos convidados de evento (RBAC por projeto do dominio convidados)" >/dev/null; changed=yes
+        fi
+        if ! $os subnet show evento-sub -f value -c id >/dev/null 2>&1; then
+          $os subnet create evento-sub --network evento-net --subnet-range {{ evento_subnet | default('10.77.0.0/22') }} \
+            --dns-nameserver 8.8.8.8 --dns-nameserver 1.1.1.1 >/dev/null; changed=yes
+        fi
+        if ! $os router show evento-router -f value -c id >/dev/null 2>&1; then
+          $os router create evento-router --project $adm >/dev/null
+          $os router set evento-router --external-gateway ext
+          $os router add subnet evento-router evento-sub
+          changed=yes
+        fi
+        echo $changed
+      args:
+        executable: /bin/bash
+      register: _guest_net
+      changed_when: _guest_net.stdout | trim == 'yes'
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # O reconciler roda no c4 com o /home/ubuntu/admin-openrc.sh (unit em files/).
+    - name: Ensure guest-reconciler directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - { path: /etc/guest-reconciler, owner: root }
+        - { path: /var/lib/guest-reconciler, owner: ubuntu }
+
+    - name: Install guest-reconciler, guest-cleanup, guest-team and the guest quota
+      ansible.builtin.copy:
+        src: "files/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: guest-reconciler.py, dest: /usr/local/sbin/guest-reconciler.py, mode: "0755" }
+        - { src: guest-cleanup.py, dest: /usr/local/sbin/guest-cleanup.py, mode: "0755" }
+        - { src: guest-admit.py, dest: /usr/local/sbin/guest-admit.py, mode: "0755" }
+        - { src: guest-team.py, dest: /usr/local/sbin/guest-team.py, mode: "0755" }
+        - { src: guest-quota.json, dest: /etc/guest-reconciler/guest-quota.json, mode: "0644" }
+
+    # force: false -> rodar o playbook nunca abre (nem fecha) um evento.
+    - name: Seed guest admission flag as closed
+      ansible.builtin.copy:
+        content: "fechado\n"
+        dest: /var/lib/guest-reconciler/evento
+        owner: ubuntu
+        group: ubuntu
+        mode: "0644"
+        force: false
+
+    - name: Install guest-reconciler systemd units
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - guest-reconciler.service
+        - guest-reconciler.timer
+        - guest-admit.service
+      register: _guest_units
+
+    - name: Configure guest-admit (bind e allowlist)
+      ansible.builtin.copy:
+        content: |
+          GUEST_ADMIT_BIND={{ guest_admit_bind }}
+          GUEST_ADMIT_PORT=8099
+          GUEST_ADMIT_ALLOW={{ guest_admit_allow }}
+        dest: /etc/guest-reconciler/guest-admit.env
+        owner: root
+        group: root
+        mode: "0644"
+      register: _guest_admit_env
+
+    - name: Enable guest-reconciler timer
+      ansible.builtin.systemd:
+        name: guest-reconciler.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ _guest_units.changed }}"
+
+    - name: Enable guest-admit
+      ansible.builtin.systemd:
+        name: guest-admit.service
+        enabled: true
+        state: "{{ 'restarted' if (_guest_units.changed or _guest_admit_env.changed) else 'started' }}"
+        daemon_reload: "{{ _guest_units.changed }}"
+
+  handlers:
+    - name: Reload Keystone Apache
+      ansible.builtin.command: docker restart keystone_httpd

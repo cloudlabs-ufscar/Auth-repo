@@ -106,10 +106,8 @@
 
 - name: Set environment variables for shell sessions
   ansible.builtin.copy:
+    src: openbao-profile.sh
     dest: /etc/profile.d/openbao.sh
-    content: |
-      export BAO_ADDR="http://127.0.0.1:8200"
-      export VAULT_ADDR="http://127.0.0.1:8200"
     mode: "0644"
 
 - name: Flush handlers to start OpenBao before initialization

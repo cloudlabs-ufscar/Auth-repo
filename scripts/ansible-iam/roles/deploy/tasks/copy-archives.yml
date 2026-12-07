@@ -13,16 +13,42 @@
     dest: "{{ keycloak_schema_path }}"
     mode: "0644"
 
+- name: Copy Keycloak guests realm schema (convidados)
+  ansible.builtin.copy:
+    src: schema-convidados.json
+    dest: "{{ keycloak_convidados_schema_path }}"
+    mode: "0644"
+
 - name: Copy HAProxy Configuration from template
   ansible.builtin.copy:
     src: haproxy.cfg
     dest: "{{ haproxy_cfg_path }}"
     mode: "0644"
 
-- name: Copy jar archive for keycloak and openfga plugin event
+- name: Create HAProxy flags directory (liga/desliga do OpenStack publico)
+  ansible.builtin.file:
+    path: "{{ haproxy_flags_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# force: false -> um redeploy nunca muda o estado do evento (aberto/fechado).
+- name: Seed HAProxy event flag as closed
   ansible.builtin.copy:
-    src: keycloak-openfga-event-publisher.jar
-    dest: "{{ plugin_keycloak_path }}"
+    content: "evento fechado\n"
+    dest: "{{ haproxy_flags_dir }}/evento.map"
+    force: false
+    mode: "0644"
+
+# Pagina de espera do 1o acesso pelo /evento (servida pelo proprio HAProxy).
+# Fica no diretorio de flags porque ele ja e montado como diretorio: arquivo
+# novo aparece no container sem recriar (bind mount de arquivo unico nao).
+# O HAProxy le o arquivo ao carregar a config: depois de trocar, reload (HUP).
+- name: Copy event waiting page
+  ansible.builtin.copy:
+    src: evento-aguarde.html
+    dest: "{{ haproxy_flags_dir }}/evento-aguarde.html"
     mode: "0644"
 
 - name: Copy jar archive for keycloak github org validator plugin
@@ -35,7 +61,9 @@
   ansible.builtin.template:
     src: docker-compose.yml.j2
     dest: "{{ docker_compose_path }}"
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0600"  # tem os segredos do IAM
 
 - name: Copy certbot cron job from template
   ansible.builtin.template:

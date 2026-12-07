@@ -2,6 +2,8 @@
 
 Este documento registra as investigações técnicas aprofundadas, os diagnósticos e as soluções definitivas para os quatro principais problemas enfrentados durante a auditoria e automação da infraestrutura.
 
+> **Nota (2026-11-28):** Incus e OpenFGA foram removidos da stack. Os Postmortems 1 e 4 envolvem esses componentes e ficam aqui só como registro histórico.
+
 ---
 
 ## Postmortem 1: O Loop de Reinício do Container `migrate` e Timeout no Deploy
@@ -169,3 +171,29 @@ Usuários que se autenticavam via GitHub ou que possuíam e-mail preenchido no p
    * Evita vazar e-mails pessoais de contas do GitHub nos logs de auditoria do Incus e no OpenFGA.
    * Funciona de forma idêntica para todos os usuários, independente de terem e-mail ou não.
    * Torna o output de comandos do Incus amigável para operadores humanos (`user: nicolas` em vez de um UUID ilegível).
+
+---
+
+## Postmortem 5: Escalada para Cloud Admin no OpenStack e Senhas Seed em Repo Público (2026-11-28)
+
+### Sintomas
+Revisão da federação OpenStack. Nenhum incidente reportado: os achados são de configuração.
+
+### Causa Raiz
+1. **Senha fixa no schema do realm:** o `schema-keycloak.json` trazia 16 usuários com a mesma senha fixa e fraca (`temporary: false`). O repositório é público, e as contas foram criadas em produção a partir desse arquivo. Uma delas tinha `admin` em `system all` no Keystone.
+2. **`admin` no projeto pessoal:** a regra 1 do `keycloak-mapping.json` dava `admin` em `personal-<user>`. No Kolla 2026.1 com as políticas padrão, `admin` em qualquer projeto vale como admin da cloud inteira.
+3. **IdP mappers hardcoded no GitHub:** `oidc-hardcoded-group-idp-mapper` (`/cloudlabs-managers`) e `hardcoded-attribute-idp-mapper` (`cloudlabs_role=manager`) davam o grupo de cloud admin para todo membro da org que logasse. O atributo ficava gravado no usuário e não saía quando ele era removido do grupo.
+
+### Solução Aplicada
+* Usuários seed removidos do schema (commit `8822bcd`). Como a senha continua no histórico do git, a credencial `password` dessas contas foi invalidada em produção.
+* Regra 1 passou a dar `member`. O `admin` já concedido nos projetos pessoais foi removido à mão (o mapping está em `schema_version` 1.0, que não remove roles sozinho).
+* Os IdP mappers saíram. A claim `cloudlabs_role` agora vem do **atributo de grupo** `openstack_role` em `/cloudlabs-managers`, então ela acompanha a participação no grupo. O nome do atributo mudou porque o `cloudlabs_role` gravado pelo mapper antigo ficou oculto (atributo unmanaged) em alguns usuários.
+* Grant direto por usuário em `system all` removido (o antigo `ensure-openstack-admin-access.yml`).
+* O grupo `cloudlabs-managers` ganhou `admin` no projeto `admin`. Role em `system all` não entra em token project-scoped, e usuário federado não consegue token system-scoped: sem isso, os managers perdiam o admin quando o projeto pessoal passou para `member`.
+* `bruteForceProtected` ligado no realm.
+* CLI passou a usar o client público `openstack-cli`, para não distribuir o segredo do `openstack-auth`.
+
+### Lições
+* Nunca versionar credenciais, nem "de teste", num schema de realm: o `--import-realm` cria as contas de verdade.
+* Para autorização, o sinal tem que derivar de algo que o admin controla e que pode ser revogado (participação em grupo), nunca de um mapper que vale para todo login.
+* Ao dar role em projeto, conferir o que `admin` significa nas políticas do deployment.

@@ -119,9 +119,8 @@ scripts/ansible-iam/
         │   └── paths.yml                # Caminhos no sistema de arquivos (/opt/iam, etc.)
         ├── files/
         │   ├── schema-keycloak.json     # 18 grupos, clients OIDC e IdP
-        │   ├── schema-openfga-1.json    # Tuplas de autorização ReBAC
         │   ├── haproxy.cfg              # Configuração do proxy reverso
-        │   └── keycloak-openfga-event-publisher.jar # Plugin SPI compilado
+        │   └── keycloak-github-org-validator.jar # Plugin SPI compilado
         ├── templates/
         │   ├── docker-compose.yml.j2    # Stack Docker parametrizada
         │   └── renew-cert.sh.j2         # Script de cron para renovação Let's Encrypt
@@ -177,7 +176,7 @@ do caminho da pipeline:
 ### 6.2 Topologias de Deploy: Bastion Nimbus vs. Deploy Direto no `idp.maas`
 - **Opção A (Via Bastion Nimbus - Implementação Atual):**
   - O GitHub Actions conecta no Nimbus (`nimbus.dc.ufscar.br:2002`).
-  - O Nimbus centraliza a execução de playbooks para o IAM (`idp.maas`) e para os nós do Incus (`inc1-3.maas`).
+  - O Nimbus centraliza a execução de playbooks para o IAM (`idp.maas`) e para os demais nós da rede `.maas`.
   - *Vantagem:* Mantém um ponto único de auditoria das automações gerais do datacenter.
 - **Opção B (Deploy Direto no `idp.maas` - Evolução Zero-Trust):**
   - O GitHub Actions conecta diretamente na porta 22 do `idp.maas`.
@@ -189,7 +188,7 @@ do caminho da pipeline:
 **Problema.** Depois do OIDC, `secrets.KEY` é a **única credencial estática** no caminho do CI.
 Uma chave SSH comum no usuário `iam` do nimbus vale muito mais do que "rodar o deploy": dá shell
 interativo, `scp`, túnel de portas (`-L`/`-D`) e, com isso, acesso a tudo que o nimbus alcança —
-os clusters OpenStack, os nós do Incus e a rede `.maas` inteira. Chave vazada = pé dentro do
+os clusters OpenStack e a rede `.maas` inteira. Chave vazada = pé dentro do
 datacenter.
 
 **Solução.** `command=` no `authorized_keys` transforma a chave em uma **capacidade de uso
@@ -290,7 +289,7 @@ O que é monitorado:
 
 | Origem | Como |
 |--------|------|
-| `haproxy`, `postgres`, `openfga/openfga`, `quay.io/keycloak/keycloak` | regex manager em `roles/deploy/templates/docker-compose.yml.j2` (o arquivo é Jinja, então o manager nativo de Docker não enxerga) |
+| `haproxy`, `postgres`, `quay.io/keycloak/keycloak` | regex manager em `roles/deploy/templates/docker-compose.yml.j2` (o arquivo é Jinja, então o manager nativo de Docker não enxerga) |
 | `openbao_version` | regex manager em `roles/openbao/defaults/main.yml`, datasource `github-releases` de `openbao/openbao` |
 | `actions/*` e actions de terceiros | datasource `github-actions` (padrão do `config:recommended`) |
 

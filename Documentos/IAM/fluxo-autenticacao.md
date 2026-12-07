@@ -55,7 +55,7 @@ sequenceDiagram
 
 ### 1. Início da Autenticação
 * **Requisição 1:** `GET /realms/cloudlabs/protocol/openid-connect/auth`
-  * O usuário acessa uma aplicação protegida (Incus Web, dashboard, console) ou a rota de autorização OIDC.
+  * O usuário acessa uma aplicação protegida (Horizon, dashboard, console) ou a rota de autorização OIDC.
 * **Requisição 2:** `GET /realms/cloudlabs/broker/github/login`
   * O usuário clica no botão de login com GitHub. O Keycloak inicializa a sessão temporária de broker e devolve um redirecionamento `HTTP 302` para o GitHub.
 

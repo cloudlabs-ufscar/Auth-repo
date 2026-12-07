@@ -1,0 +1,30 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# Horizon publico: so o HAProxy do idp.maas entra na 80 e so a nimbus no SSH
+# (192.168.200.1 e o NAT da nimbus: o idp.maas e a VPN chegam por ele).
+# Saida: DNS/NTP/proxy do MAAS e as APIs do OpenStack no c4. Nada pra internet.
+# Tabela propria (nao mexe nas regras do docker).
+table inet horizon_publico
+delete table inet horizon_publico
+table inet horizon_publico {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iif lo accept
+        ct state established,related accept
+        ct state invalid drop
+        meta l4proto { icmp, ipv6-icmp } accept
+        udp dport 68 accept
+        ip saddr { {{ haproxy_from | join(', ') }} } tcp dport 80 accept
+        ip saddr { {{ ssh_from | join(', ') }} } tcp dport 22 accept
+    }
+    chain output {
+        type filter hook output priority filter; policy drop;
+        oif lo accept
+        ct state established,related accept
+        meta l4proto { icmp, ipv6-icmp } accept
+        udp dport 67 accept
+        ip daddr {{ maas_ip }} udp dport { 53, 123 } accept
+        ip daddr {{ maas_ip }} tcp dport { 53, 5240, 5248, 8000 } accept
+        ip daddr {{ openstack_ip }} tcp dport { {{ openstack_ports | join(', ') }} } accept
+    }
+}

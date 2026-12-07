@@ -1,0 +1,40 @@
+{
+  "default_volume_type": "ceph-rbd",
+  "compute": {
+    "instances": 1,
+    "cores": 2,
+    "ram": 4096,
+    "server_groups": 0,
+    "server_group_members": 0
+  },
+  "volume": {
+    "volumes": 1,
+    "gigabytes": 20,
+    "per_volume_gigabytes": 20,
+    "snapshots": 0,
+    "backups": 0,
+    "backup_gigabytes": 0,
+    "volumes_lvm-1": 0,
+    "gigabytes_lvm-1": 0,
+    "volumes___DEFAULT__": 0,
+    "gigabytes___DEFAULT__": 0
+  },
+  "network": {
+    "floating_ips": 0,
+    "networks": 0,
+    "subnets": 0,
+    "subnet_pools": 0,
+    "routers": 0,
+    "ports": 3,
+    "security_groups": 3,
+    "security_group_rules": 30,
+    "rbac_policies": 0
+  },
+  "load_balancer": {
+    "load_balancers": 0,
+    "listeners": 0,
+    "pools": 0,
+    "health_monitors": 0,
+    "members": 0
+  }
+}

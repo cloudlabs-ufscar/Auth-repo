@@ -1,0 +1,121 @@
+---
+# Liga/desliga o OpenStack publico para convidados de evento, e encerra eventos.
+# Desenho e runbook: Documentos/IAM/convidados-e-acesso-publico.md
+#
+#   OPENBAO_TOKEN=<token iam-reader> ansible-playbook -i inventory-evento.ini guest-event.yml -e evento=aberto
+#   ... -e evento=fechado     # 403 no Horizon/Keystone publicos, realm desligado, sem admissao
+#   ... -e evento=encerrar    # fecha e APAGA tudo dos convidados (OpenStack e Keycloak)
+#
+# Mexe em tres lugares, na ordem que fecha primeiro a porta da frente:
+#   1. idp.maas: flag do HAProxy (haproxy-flags/evento.map) + reload sem derrubar;
+#   2. idp.maas: `enabled` do realm `convidados` no Keycloak (kcadm);
+#   3. c4: flag de admissao do guest-reconciler (/var/lib/guest-reconciler/evento).
+# O console noVNC continua passando com o evento fechado: ele so abre com o token
+# de uso unico que o Nova gera pra quem ja esta logado.
+
+- name: Validar parametros e buscar o admin do Keycloak no OpenBao
+  hosts: localhost
+  gather_facts: false
+  vars:
+    openbao_url: "http://vault.maas:8200"
+    openbao_token: "{{ lookup('env', 'OPENBAO_TOKEN') }}"
+  tasks:
+    - name: Check parameters
+      ansible.builtin.assert:
+        that:
+          - evento is defined
+          - evento in ['aberto', 'fechado', 'encerrar']
+          - openbao_token | length > 0
+        fail_msg: >-
+          Use -e evento=aberto|fechado|encerrar e passe um token iam-reader do
+          OpenBao por OPENBAO_TOKEN (bao token create -policy=iam-reader -ttl=1h -field=token).
+
+    - name: Fetch Keycloak admin credentials from OpenBao
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/secret/data/iam/keycloak"
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: [200]
+        return_content: true
+      register: _kc
+      no_log: true
+
+    - name: Keep credentials for the next plays
+      ansible.builtin.set_fact:
+        kc_admin_user: "{{ _kc.json.data.data.admin_user | mandatory }}"
+        kc_admin_password: "{{ _kc.json.data.data.admin_password | mandatory }}"
+        estado: "{{ 'aberto' if evento == 'aberto' else 'fechado' }}"
+      no_log: true
+
+- name: HAProxy publico e realm convidados (idp)
+  hosts: iam
+  become: true
+  gather_facts: false
+  vars:
+    estado: "{{ hostvars['localhost'].estado }}"
+  tasks:
+    - name: Set the HAProxy event flag
+      ansible.builtin.copy:
+        content: "evento {{ estado }}\n"
+        dest: /opt/iam/haproxy-flags/evento.map
+        mode: "0644"
+      register: _flag
+
+    - name: Reload HAProxy gracefully
+      ansible.builtin.command: docker kill -s HUP haproxy
+      when: _flag.changed
+
+    # Login do kcadm pelo stdin (a senha nao vai pra linha de comando do host).
+    - name: Set realm convidados enabled={{ estado == 'aberto' }}{{ ' and delete its users' if evento == 'encerrar' else '' }}
+      ansible.builtin.shell: |
+        set -euo pipefail
+        read -r U; read -r P
+        printf '%s\n%s\n' "$U" "$P" | docker exec -i keycloak bash -c \
+          'read -r U; read -r P; /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user "$U" --password "$P" >/dev/null'
+        trap 'docker exec keycloak bash -c "rm -f ~/.keycloak/kcadm.config"' EXIT
+        K="docker exec -i keycloak /opt/keycloak/bin/kcadm.sh"
+        $K update realms/convidados -s enabled={{ 'true' if estado == 'aberto' else 'false' }}
+        {% if evento == 'encerrar' %}
+        for id in $($K get users -r convidados --fields id --format csv --noquotes --limit 100000); do
+          $K delete "users/$id" -r convidados
+        done
+        {% endif %}
+        echo "realm enabled=$($K get realms/convidados --fields enabled --format csv --noquotes) usuarios=$($K get users/count -r convidados)"
+      args:
+        executable: /bin/bash
+        stdin: "{{ hostvars['localhost'].kc_admin_user }}\n{{ hostvars['localhost'].kc_admin_password }}"
+      register: _realm
+      changed_when: true
+      no_log: true
+
+    - name: Show realm state
+      ansible.builtin.debug:
+        msg: "{{ _realm.stdout_lines | default(['(sem saida: rode de novo com -e evento=... e olhe o journal do keycloak)']) }}"
+
+- name: Admissao e limpeza dos convidados (c4)
+  hosts: openstack_controller
+  gather_facts: false
+  vars:
+    estado: "{{ hostvars['localhost'].estado }}"
+  tasks:
+    - name: Set the guest-reconciler admission flag
+      ansible.builtin.copy:
+        content: "{{ estado }}\n"
+        dest: /var/lib/guest-reconciler/evento
+        mode: "0644"
+
+    # Apaga VMs, volumes, imagens, portas, SGs, RBAC, quotas, projetos e usuarios
+    # do dominio `convidados`. A evento-net e o router ficam.
+    - name: Purge everything the guests created
+      ansible.builtin.shell: |
+        source /home/ubuntu/admin-openrc.sh
+        python3 /usr/local/sbin/guest-cleanup.py --confirmar
+      args:
+        executable: /bin/bash
+      register: _cleanup
+      when: evento == 'encerrar'
+
+    - name: Show cleanup result
+      ansible.builtin.debug:
+        msg: "{{ _cleanup.stderr_lines }}"
+      when: evento == 'encerrar'

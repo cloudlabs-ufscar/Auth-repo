@@ -1,0 +1,65 @@
+---
+# Endurece o realm `convidados` do Keycloak (login dos alunos do evento).
+# O schema-convidados.json so vale num banco novo; isto aplica no realm que ja
+# existe e pode rodar sempre (idempotente). Rodar tambem depois de recriar o
+# Keycloak do zero: user profile e default roles nao vao no schema.
+#
+#   OPENBAO_TOKEN=<token iam-reader> ansible-playbook -i inventory-evento.ini guest-realm.yml
+#   ... -e apagar_locais=true    # apaga usuarios locais (sem vinculo com o Google)
+#
+# O que muda esta em files/guest-realm.py (cabecalho).
+
+- name: Buscar o admin do Keycloak no OpenBao
+  hosts: localhost
+  gather_facts: false
+  vars:
+    openbao_url: "http://vault.maas:8200"
+    openbao_token: "{{ lookup('env', 'OPENBAO_TOKEN') }}"
+  tasks:
+    - name: Check parameters
+      ansible.builtin.assert:
+        that:
+          - openbao_token | length > 0
+        fail_msg: >-
+          Passe um token iam-reader do OpenBao por OPENBAO_TOKEN
+          (bao token create -policy=iam-reader -ttl=1h -field=token).
+
+    - name: Fetch Keycloak admin credentials from OpenBao
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/secret/data/iam/keycloak"
+        headers:
+          X-Vault-Token: "{{ openbao_token }}"
+        status_code: [200]
+        return_content: true
+      register: _kc
+      no_log: true
+
+    - name: Keep credentials for the next play
+      ansible.builtin.set_fact:
+        kc_admin_user: "{{ _kc.json.data.data.admin_user | mandatory }}"
+        kc_admin_password: "{{ _kc.json.data.data.admin_password | mandatory }}"
+      no_log: true
+
+- name: Realm convidados so com Google (idp)
+  hosts: iam
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Copy guest-realm.py
+      ansible.builtin.copy:
+        src: files/guest-realm.py
+        dest: /usr/local/sbin/guest-realm.py
+        mode: "0755"
+
+    # Credenciais pelo stdin: nao aparecem em `ps` nem no log.
+    - name: Harden realm convidados
+      ansible.builtin.command:
+        argv: "{{ ['python3', '/usr/local/sbin/guest-realm.py'] + (['--apagar-locais'] if apagar_locais | default(false) | bool else []) }}"
+        stdin: "{{ hostvars['localhost'].kc_admin_user }}\n{{ hostvars['localhost'].kc_admin_password }}"
+      register: _realm
+      changed_when: "_realm.stdout_lines | reject('search', ': (ja estava|nenhum|existem)') | list | length > 0"
+      no_log: true
+
+    - name: Show result
+      ansible.builtin.debug:
+        msg: "{{ _realm.stdout_lines | default(['(falhou: rode de novo sem no_log pra ver o erro)']) }}"
