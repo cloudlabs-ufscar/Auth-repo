@@ -21,6 +21,10 @@ API aparece `no python application found` em toda requisição.
 5. Sem o placement, `nova_scheduler` e `nova_compute` ficaram reiniciando em loop.
 6. Às 18:41 alguém reiniciou à mão `placement_api`, `nova_*`, `neutron_server` e `cinder_api`, e tudo voltou.
 
+**De novo em 05/12:** o c4 reiniciou às 15:16 UTC e o `neutron_server` subiu sem a aplicação (`nova_metadata` também
+ficou *unhealthy*). Só foi notado em 07/12: 500 em `openstack network list` e `openstack server list`, com o resto
+das APIs respondendo.
+
 ### Diagnóstico (2 min)
 
 ```bash

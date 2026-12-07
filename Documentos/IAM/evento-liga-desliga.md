@@ -50,6 +50,12 @@ done
 
 No c4: `cat /var/lib/guest-reconciler/evento` mostra `aberto` ou `fechado`.
 
+O realm desligado aparece na saída do playbook (`realm enabled=false`). Não dá pra conferir por
+`:8443/realms/convidados`: essa página responde 200 mesmo com o realm desligado.
+
+**Testado em 07/12/2026** (`fechado` → `aberto`, em produção): fechar levou 35 s e abrir 27 s; os códigos bateram com a
+tabela nos dois estados e o Horizon da VPN respondeu 200 o tempo todo. O `encerrar` não foi rodado.
+
 ## O que fica exposto
 
 | | Aberto | Fechado |
