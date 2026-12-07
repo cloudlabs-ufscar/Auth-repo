@@ -21,9 +21,16 @@ API aparece `no python application found` em toda requisição.
 5. Sem o placement, `nova_scheduler` e `nova_compute` ficaram reiniciando em loop.
 6. Às 18:41 alguém reiniciou à mão `placement_api`, `nova_*`, `neutron_server` e `cinder_api`, e tudo voltou.
 
-**De novo em 05/12:** o c4 reiniciou às 15:16 UTC e o `neutron_server` subiu sem a aplicação (`nova_metadata` também
-ficou *unhealthy*). Só foi notado em 07/12: 500 em `openstack network list` e `openstack server list`, com o resto
-das APIs respondendo.
+**De novo em 05/12:** c4, c5 e c6 pararam juntos às 13:47 UTC e voltaram às 15:16–15:17 UTC, junto com a nimbus. O
+journal corta sem desligamento limpo, com os OSDs do Ceph já sem resposta, como em 02/12. Parece queda de energia ou
+de infraestrutura na sala (não confirmado). Na volta:
+
+- O `neutron_server` subiu sem a aplicação e o `nova_metadata` ficou *unhealthy*. Só foi notado em 07/12: 500 em
+  `openstack network list` e `openstack server list`, com o resto das APIs respondendo.
+- **Corrigido em 07/12** reiniciando só os dois (`kolla-neutron_server-container` e `kolla-nova_metadata-container`):
+  *healthy* em 16 s, sem mexer no resto.
+- As VMs que estavam ligadas ficaram em `SHUTOFF`: o c4 não tem `resume_guests_state_on_host_boot` (c5 e c6 não
+  conferidos). Quem precisar liga de novo com `openstack server start`.
 
 ### Diagnóstico (2 min)
 
